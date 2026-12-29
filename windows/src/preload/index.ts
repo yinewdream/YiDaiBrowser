@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import {
   BrowserSettings,
+  DiscordRpcConfig,
+  HomeCustomization,
   ImageSearchEngine,
   LayoutStatePayload,
   OAuthConfigUpdate,
@@ -55,6 +57,34 @@ const yidaiApi: YidaiAPI = {
     list: () => ipcRenderer.invoke('bookmarks:list'),
     toggle: (item) => ipcRenderer.invoke('bookmarks:toggle', item),
     remove: (id: string) => ipcRenderer.invoke('bookmarks:remove', id),
+  },
+  lists: {
+    toggleTool: (item) => ipcRenderer.invoke('lists:toggle-tool', item),
+    removeTool: (id: string) => ipcRenderer.invoke('lists:remove-tool', id),
+    toggleReadLater: (item) => ipcRenderer.invoke('lists:toggle-read-later', item),
+    removeReadLater: (id: string) => ipcRenderer.invoke('lists:remove-read-later', id),
+  },
+  workspaces: {
+    select: (workspaceId: string) => ipcRenderer.invoke('workspaces:select', workspaceId),
+    create: (payload) => ipcRenderer.invoke('workspaces:create', payload),
+    update: (payload) => ipcRenderer.invoke('workspaces:update', payload),
+    delete: (workspaceId: string) => ipcRenderer.invoke('workspaces:delete', workspaceId),
+    addShortcut: (payload) => ipcRenderer.invoke('workspaces:add-shortcut', payload),
+    removeShortcut: (payload) => ipcRenderer.invoke('workspaces:remove-shortcut', payload),
+  },
+  home: {
+    updateCustomization: (partial: Partial<HomeCustomization>) =>
+      ipcRenderer.invoke('home:update-customization', partial),
+    pickBackgroundImage: () => ipcRenderer.invoke('home:pick-bg-image'),
+    pickLocalAudioFiles: () => ipcRenderer.invoke('home:pick-audio-files'),
+    removeLocalTrack: (trackId: string) => ipcRenderer.invoke('home:remove-local-track', trackId),
+  },
+  discordRpc: {
+    updateConfig: (partial: Partial<DiscordRpcConfig>) =>
+      ipcRenderer.invoke('discord-rpc:update-config', partial),
+    apply: (config?: Partial<DiscordRpcConfig>) => ipcRenderer.invoke('discord-rpc:apply', config),
+    disconnect: () => ipcRenderer.invoke('discord-rpc:disconnect'),
+    pickPreviewImage: () => ipcRenderer.invoke('discord-rpc:pick-preview-image'),
   },
   downloads: {
     list: () => ipcRenderer.invoke('downloads:list'),

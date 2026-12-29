@@ -18,6 +18,7 @@ import {
   WebContentsView,
 } from 'electron';
 import { AdBlocker } from './adblock';
+import { DiscordRpcManager } from './discordRpc';
 import { DataStore } from './store';
 import {
   DownloadItemInfo,
@@ -155,10 +156,18 @@ export class BrowserWindowManager {
   private hookedSessions = new WeakSet<Session>();
   private readonly adBlocker: AdBlocker;
 
-  constructor(private readonly store: DataStore) {
+  constructor(
+    private readonly store: DataStore,
+    private readonly discordRpc?: DiscordRpcManager
+  ) {
     const account = this.store.getActiveAccount();
     const settings = this.store.getSettings(account.id);
     this.adBlocker = new AdBlocker(settings.adBlockEnabled, settings.customAdBlockDomains);
+    if (this.discordRpc) {
+      this.discordRpc.setStatusListener(() => {
+        this.broadcastAllWindows();
+      });
+    }
   }
 
   private getAssetPath(filename: string): string {
@@ -317,6 +326,9 @@ export class BrowserWindowManager {
       minWidth: 940,
       minHeight: 600,
       frame: false,
+      resizable: true,
+      movable: true,
+      thickFrame: true,
       title: isNinja
         ? 'YiDai Browser 揖代虛界 — 忍者模式'
         : 'YiDai Browser 揖代虛界',
@@ -431,6 +443,7 @@ export class BrowserWindowManager {
   getSnapshot(mw: ManagedWindow): WindowSnapshot {
     const activeAccount = this.store.getActiveAccount();
     const settings = this.store.getSettings(activeAccount.id);
+    const wsState = this.store.getWorkspaces(activeAccount.id);
     return {
       windowId: mw.id,
       isNinja: mw.isNinja,
@@ -447,6 +460,15 @@ export class BrowserWindowManager {
         : this.store.getDownloads(activeAccount.id),
       findState: { ...mw.findState },
       bookmarks: this.store.getBookmarks(activeAccount.id),
+      toolsList: this.store.getToolsList(activeAccount.id),
+      readLaterList: this.store.getReadLaterList(activeAccount.id),
+      workspaces: wsState.workspaces,
+      activeWorkspaceId: wsState.activeWorkspaceId,
+      homeCustomization: this.store.getHomeCustomization(activeAccount.id),
+      discordRpcConfig: this.store.getDiscordRpcConfig(activeAccount.id),
+      discordRpcStatus: this.discordRpc
+        ? this.discordRpc.getStatus()
+        : { connected: false, active: false },
     };
   }
 
@@ -481,6 +503,7 @@ export class BrowserWindowManager {
     if (mw.win.isDestroyed()) return;
     const [width, height] = mw.win.getContentSize();
     const activeTab = mw.tabs.find((t) => t.id === mw.activeTabId);
+    const isMax = mw.win.isMaximized();
 
     for (const tab of mw.tabs) {
       const isCurrent = tab.id === activeTab?.id;
@@ -503,11 +526,16 @@ export class BrowserWindowManager {
         (mw.layout.findBarOpen ? FIND_BAR_HEIGHT : 0);
       const bottomInset = mw.layout.downloadDockVisible ? DOWNLOAD_DOCK_HEIGHT : 0;
 
+      // Leave a subtle 5px edge margin when windowed so Windows native 8-way resize handles
+      // are never swallowed by the child WebContentsView HWND.
+      const edgeInset = isMax ? 0 : 5;
+      const bottomEdgeInset = isMax || mw.layout.downloadDockVisible ? 0 : 5;
+
       tab.view.setBounds({
-        x: 0,
+        x: edgeInset,
         y: topInset,
-        width: Math.max(200, width),
-        height: Math.max(120, height - topInset - bottomInset),
+        width: Math.max(200, width - edgeInset * 2),
+        height: Math.max(120, height - topInset - bottomInset - bottomEdgeInset),
       });
       tab.view.setVisible(true);
     }
@@ -658,6 +686,12 @@ export class BrowserWindowManager {
           title: tab.info.title,
           favicon: tab.info.favicon,
         });
+        if (this.discordRpc && mw.activeTabId === tab.id) {
+          const rpcCfg = this.store.getDiscordRpcConfig(accountId);
+          if (rpcCfg.syncActiveTabTitle && this.discordRpc.getStatus().active) {
+            void this.discordRpc.applyActivity(rpcCfg, tab.info.title);
+          }
+        }
       }
       this.broadcastState(mw);
     });

@@ -1,20 +1,41 @@
+import crypto from 'crypto';
+import fs from 'fs';
 import path from 'path';
+import { pathToFileURL } from 'url';
 import dotenv from 'dotenv';
-import { app, BrowserWindow, ipcMain, nativeImage } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, net, protocol } from 'electron';
 import { DataStore } from './store';
+import { DiscordRpcManager } from './discordRpc';
 import { OAuthManager } from './oauth';
 import { BrowserWindowManager } from './windowManager';
 import {
   BrowserSettings,
+  DiscordRpcConfig,
+  HomeCustomization,
   ImageSearchEngine,
   LayoutStatePayload,
+  LocalAudioTrack,
   OAuthConfigUpdate,
 } from '../shared/types';
 
-// Load optional .env from app root or userData
+// Load optional .env from app root
 dotenv.config({ path: path.join(process.cwd(), '.env') });
 
 app.setName('YiDai Browser');
+
+// Register custom local media protocol for streaming imported MP3s & background images smoothly
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'yidai-media',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      corsEnabled: true,
+    },
+  },
+]);
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -23,7 +44,19 @@ if (!gotLock) {
 
 let store: DataStore;
 let oauthManager: OAuthManager;
+let discordRpc: DiscordRpcManager;
 let windowManager: BrowserWindowManager;
+
+function copyMediaToStore(srcPath: string, prefix: string): { filePath: string; mediaUrl: string } {
+  const ext = path.extname(srcPath) || '.bin';
+  const safeName = `${prefix}-${crypto.randomUUID()}${ext}`;
+  const destPath = path.join(store.getMediaDir(), safeName);
+  fs.copyFileSync(srcPath, destPath);
+  return {
+    filePath: destPath,
+    mediaUrl: `yidai-media://local/${encodeURIComponent(safeName)}`,
+  };
+}
 
 function registerIpcHandlers(): void {
   const getMW = (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) => {
@@ -136,7 +169,7 @@ function registerIpcHandlers(): void {
     return store.hideTopSite(store.getActiveAccount().id, origin);
   });
 
-  // ===== Bookmarks =====
+  // ===== Bookmarks, Tools List & Read Later List =====
   ipcMain.handle('bookmarks:list', () => {
     return store.getBookmarks(store.getActiveAccount().id);
   });
@@ -152,6 +185,180 @@ function registerIpcHandlers(): void {
     const bookmarks = store.removeBookmark(store.getActiveAccount().id, id);
     windowManager.broadcastAllWindows();
     return bookmarks;
+  });
+
+  ipcMain.handle(
+    'lists:toggle-tool',
+    (_event, item: { url: string; title: string; favicon?: string }) => {
+      const res = store.toggleTool(store.getActiveAccount().id, item);
+      windowManager.broadcastAllWindows();
+      return res;
+    }
+  );
+  ipcMain.handle('lists:remove-tool', (_event, id: string) => {
+    const list = store.removeTool(store.getActiveAccount().id, id);
+    windowManager.broadcastAllWindows();
+    return list;
+  });
+  ipcMain.handle(
+    'lists:toggle-read-later',
+    (_event, item: { url: string; title: string; favicon?: string }) => {
+      const res = store.toggleReadLater(store.getActiveAccount().id, item);
+      windowManager.broadcastAllWindows();
+      return res;
+    }
+  );
+  ipcMain.handle('lists:remove-read-later', (_event, id: string) => {
+    const list = store.removeReadLater(store.getActiveAccount().id, id);
+    windowManager.broadcastAllWindows();
+    return list;
+  });
+
+  // ===== Workspace Profiles & Symmetrical Shortcuts =====
+  ipcMain.handle('workspaces:select', (_event, workspaceId: string) => {
+    const res = store.selectWorkspace(store.getActiveAccount().id, workspaceId);
+    windowManager.broadcastAllWindows();
+    return res;
+  });
+  ipcMain.handle(
+    'workspaces:create',
+    (_event, payload: { name: string; icon: string; color: string }) => {
+      const res = store.createWorkspace(store.getActiveAccount().id, payload);
+      windowManager.broadcastAllWindows();
+      return res;
+    }
+  );
+  ipcMain.handle(
+    'workspaces:update',
+    (_event, payload: { id: string; name?: string; icon?: string; color?: string }) => {
+      const list = store.updateWorkspace(store.getActiveAccount().id, payload);
+      windowManager.broadcastAllWindows();
+      return list;
+    }
+  );
+  ipcMain.handle('workspaces:delete', (_event, workspaceId: string) => {
+    const res = store.deleteWorkspace(store.getActiveAccount().id, workspaceId);
+    windowManager.broadcastAllWindows();
+    return res;
+  });
+  ipcMain.handle(
+    'workspaces:add-shortcut',
+    (
+      _event,
+      payload: { workspaceId: string; side: 'left' | 'right'; title: string; url: string }
+    ) => {
+      const list = store.addWorkspaceShortcut(store.getActiveAccount().id, payload);
+      windowManager.broadcastAllWindows();
+      return list;
+    }
+  );
+  ipcMain.handle(
+    'workspaces:remove-shortcut',
+    (_event, payload: { workspaceId: string; side: 'left' | 'right'; shortcutId: string }) => {
+      const list = store.removeWorkspaceShortcut(store.getActiveAccount().id, payload);
+      windowManager.broadcastAllWindows();
+      return list;
+    }
+  );
+
+  // ===== Home Customization (Background Image & Local/Embed Music) =====
+  ipcMain.handle('home:update-customization', (_event, partial: Partial<HomeCustomization>) => {
+    const updated = store.updateHomeCustomization(store.getActiveAccount().id, partial);
+    windowManager.broadcastAllWindows();
+    return updated;
+  });
+  ipcMain.handle('home:pick-bg-image', async (event) => {
+    const mw = getMW(event);
+    const res = await dialog.showOpenDialog(mw.win, {
+      title: '選擇首頁背景圖片 — YiDai Browser',
+      properties: ['openFile'],
+      filters: [{ name: '圖片檔案', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) {
+      return { ok: false, canceled: true };
+    }
+    const copied = copyMediaToStore(res.filePaths[0], 'bg');
+    store.updateHomeCustomization(store.getActiveAccount().id, {
+      customBackgroundEnabled: true,
+      backgroundType: 'image',
+      backgroundImageUrl: copied.mediaUrl,
+    });
+    windowManager.broadcastAllWindows();
+    return { ok: true, dataUrl: copied.mediaUrl };
+  });
+  ipcMain.handle('home:pick-audio-files', async (event) => {
+    const mw = getMW(event);
+    const res = await dialog.showOpenDialog(mw.win, {
+      title: '匯入主頁背景音樂（MP3 / WAV / OGG / M4A）',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: '音訊檔案', extensions: ['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) {
+      return { ok: false, canceled: true };
+    }
+    const tracks: LocalAudioTrack[] = res.filePaths.map((fp) => {
+      const copied = copyMediaToStore(fp, 'audio');
+      return {
+        id: crypto.randomUUID(),
+        name: path.basename(fp, path.extname(fp)),
+        filePath: copied.filePath,
+        mediaUrl: copied.mediaUrl,
+      };
+    });
+    store.addLocalAudioTracks(store.getActiveAccount().id, tracks);
+    store.updateHomeCustomization(store.getActiveAccount().id, {
+      homeMusicEnabled: true,
+      musicSourceType: 'local',
+    });
+    windowManager.broadcastAllWindows();
+    return { ok: true, tracks };
+  });
+  ipcMain.handle('home:remove-local-track', (_event, trackId: string) => {
+    const updated = store.removeLocalAudioTrack(store.getActiveAccount().id, trackId);
+    windowManager.broadcastAllWindows();
+    return updated;
+  });
+
+  // ===== Discord RPC =====
+  ipcMain.handle('discord-rpc:update-config', (_event, partial: Partial<DiscordRpcConfig>) => {
+    const updated = store.updateDiscordRpcConfig(store.getActiveAccount().id, partial);
+    windowManager.broadcastAllWindows();
+    return updated;
+  });
+  ipcMain.handle('discord-rpc:apply', async (event, partial?: Partial<DiscordRpcConfig>) => {
+    const accountId = store.getActiveAccount().id;
+    const cfg = partial
+      ? store.updateDiscordRpcConfig(accountId, { ...partial, enabled: true })
+      : store.updateDiscordRpcConfig(accountId, { enabled: true });
+    const mw = getMW(event);
+    const snap = windowManager.getSnapshot(mw);
+    const activeTab = snap.tabs.find((t) => t.id === snap.activeTabId);
+    const status = await discordRpc.applyActivity(
+      cfg,
+      activeTab && !activeTab.isHome ? activeTab.title : undefined
+    );
+    windowManager.broadcastAllWindows();
+    return status;
+  });
+  ipcMain.handle('discord-rpc:disconnect', async () => {
+    const accountId = store.getActiveAccount().id;
+    store.updateDiscordRpcConfig(accountId, { enabled: false });
+    const status = await discordRpc.clearAndDisconnect();
+    windowManager.broadcastAllWindows();
+    return status;
+  });
+  ipcMain.handle('discord-rpc:pick-preview-image', async (event) => {
+    const mw = getMW(event);
+    const res = await dialog.showOpenDialog(mw.win, {
+      title: '匯入 Discord RPC 預覽圖片',
+      properties: ['openFile'],
+      filters: [{ name: '圖片檔案', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) {
+      return { ok: false, canceled: true };
+    }
+    const copied = copyMediaToStore(res.filePaths[0], 'rpc');
+    return { ok: true, dataUrl: copied.mediaUrl };
   });
 
   // ===== Downloads =====
@@ -184,7 +391,7 @@ function registerIpcHandlers(): void {
     try {
       void windowManager.startDownloadDrag(getMW(event), id, event.sender);
     } catch {
-      // ignore if window already gone
+      // ignore
     }
   });
 
@@ -286,7 +493,23 @@ app.whenReady().then(() => {
 
   store = new DataStore();
   oauthManager = new OAuthManager(store);
-  windowManager = new BrowserWindowManager(store);
+  discordRpc = new DiscordRpcManager();
+  windowManager = new BrowserWindowManager(store, discordRpc);
+
+  // Safe local media handler for imported background images & MP3 files
+  protocol.handle('yidai-media', (request) => {
+    try {
+      const url = new URL(request.url);
+      const fileName = path.basename(decodeURIComponent(url.pathname));
+      const fullPath = path.join(store.getMediaDir(), fileName);
+      if (!fullPath.startsWith(store.getMediaDir()) || !fs.existsSync(fullPath)) {
+        return new Response('Not Found', { status: 404 });
+      }
+      return net.fetch(pathToFileURL(fullPath).toString());
+    } catch {
+      return new Response('Bad Request', { status: 400 });
+    }
+  });
 
   registerIpcHandlers();
   windowManager.createWindow({ isNinja: false });
@@ -300,6 +523,12 @@ app.whenReady().then(() => {
       windowManager.createWindow({ isNinja: false });
     }
   });
+});
+
+app.on('before-quit', () => {
+  if (discordRpc) {
+    void discordRpc.clearAndDisconnect();
+  }
 });
 
 app.on('window-all-closed', () => {

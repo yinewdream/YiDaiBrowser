@@ -3,13 +3,15 @@ import {
   ArrowLeft,
   ArrowRight,
   Bookmark,
+  Clock,
   Download,
   Eraser,
+  EyeOff,
   Globe,
   History,
   Home,
+  Layers,
   Lock,
-  Maximize2,
   Minimize2,
   Minus,
   Moon,
@@ -20,15 +22,16 @@ import {
   Settings,
   Shield,
   ShieldOff,
+  Square,
   Star,
   Sun,
   Volume2,
   VolumeX,
+  Wrench,
   X,
-  EyeOff,
-  Square,
 } from 'lucide-react';
-import { TabInfo, WindowSnapshot } from '@shared/types';
+import { ModalKind, TabInfo, WindowSnapshot } from '@shared/types';
+import { WorkspaceIcon } from './WorkspaceIcons';
 
 interface TopHudProps {
   snapshot: WindowSnapshot;
@@ -37,13 +40,15 @@ interface TopHudProps {
   urlInputRef: React.RefObject<HTMLInputElement>;
   onHoverEnter: () => void;
   onHoverLeave: () => void;
-  onOpenModal: (modal: 'history' | 'bookmarks' | 'accounts' | 'settings' | 'about' | 'image-search') => void;
+  onOpenModal: (modal: ModalKind) => void;
   onQuickClearHistory: () => void;
   onToggleAdBlock: () => void;
   onToggleTheme: () => void;
   onToggleHudPin: () => void;
   onToggleDownloadDock: () => void;
   onOpenNinja: () => void;
+  onToggleTool: (tab: TabInfo) => void;
+  onToggleReadLater: (tab: TabInfo) => void;
 }
 
 export const TopHud: React.FC<TopHudProps> = ({
@@ -60,6 +65,8 @@ export const TopHud: React.FC<TopHudProps> = ({
   onToggleHudPin,
   onToggleDownloadDock,
   onOpenNinja,
+  onToggleTool,
+  onToggleReadLater,
 }) => {
   const activeTab: TabInfo | undefined = snapshot.tabs.find(
     (t) => t.id === snapshot.activeTabId
@@ -74,10 +81,18 @@ export const TopHud: React.FC<TopHudProps> = ({
   }, [activeTab?.id, activeTab?.displayUrl, isEditingUrl]);
 
   const isBookmarked = Boolean(
-    activeTab &&
-      !activeTab.isHome &&
-      snapshot.bookmarks.some((b) => b.url === activeTab.url)
+    activeTab && !activeTab.isHome && snapshot.bookmarks.some((b) => b.url === activeTab.url)
   );
+  const isInTools = Boolean(
+    activeTab && !activeTab.isHome && snapshot.toolsList.some((t) => t.url === activeTab.url)
+  );
+  const isInReadLater = Boolean(
+    activeTab && !activeTab.isHome && snapshot.readLaterList.some((r) => r.url === activeTab.url)
+  );
+
+  const activeWorkspace =
+    snapshot.workspaces.find((w) => w.id === snapshot.activeWorkspaceId) ||
+    snapshot.workspaces[0];
 
   const logoSrc = isLight ? './assets/logo-light.png' : './assets/logo-dark.png';
   const showFullHud = hudExpanded || snapshot.settings.hudPinned || Boolean(activeTab?.isHome);
@@ -90,7 +105,7 @@ export const TopHud: React.FC<TopHudProps> = ({
     void window.yidai.tabs.navigate(activeTab.id, urlValue);
   };
 
-  // Collapsed 6px razor-thin sensor strip when browsing webpages cleanly!
+  // Collapsed 6px razor-thin sensor strip when browsing webpages cleanly
   if (!showFullHud) {
     return (
       <div
@@ -138,6 +153,8 @@ export const TopHud: React.FC<TopHudProps> = ({
       ? 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/70'
       : 'text-slate-300 hover:text-white hover:bg-white/10';
 
+  const savedListsCount = snapshot.toolsList.length + snapshot.readLaterList.length;
+
   return (
     <header
       onMouseEnter={onHoverEnter}
@@ -146,8 +163,9 @@ export const TopHud: React.FC<TopHudProps> = ({
       }}
       className={`h-[92px] w-full flex flex-col border-b backdrop-blur-xl transition-all z-40 ${shellBg}`}
     >
-      {/* Row 1: Tabs & Frameless Window Controls (38px) */}
-      <div className="h-[38px] flex items-center px-2 gap-1.5 app-drag">
+      {/* Row 1: Tabs & True Draggable Window Titlebar (38px) */}
+      {/* Top 3px is left clear of drag so top-edge window resize works cleanly on Windows */}
+      <div className="h-[38px] flex items-center px-2 pt-[2px] gap-1.5 app-drag">
         {/* Brand Logo Badge */}
         <button
           onClick={() => onOpenModal('about')}
@@ -160,15 +178,34 @@ export const TopHud: React.FC<TopHudProps> = ({
           </span>
         </button>
 
-        {snapshot.isNinja && (
+        {snapshot.isNinja ? (
           <span className="app-no-drag inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gradient-to-r from-purple-600/30 to-rose-500/30 border border-purple-400/40 text-purple-200 shrink-0">
             <EyeOff className="w-3 h-3" />
             無痕隱身
           </span>
+        ) : (
+          activeWorkspace && (
+            <button
+              onClick={() => onOpenModal('home-settings')}
+              className={`app-no-drag inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border transition shrink-0 ${
+                isLight
+                  ? 'bg-slate-100 border-slate-200 hover:bg-slate-200/80 text-slate-700'
+                  : 'bg-white/[0.06] border-white/10 hover:bg-white/[0.12] text-slate-200'
+              }`}
+              title={`目前設定檔：${activeWorkspace.name}（點擊切換或編輯設定檔）`}
+            >
+              <WorkspaceIcon
+                name={activeWorkspace.icon}
+                className="w-3 h-3"
+                color={activeWorkspace.color}
+              />
+              <span className="max-w-[64px] truncate">{activeWorkspace.name}</span>
+            </button>
+          )
         )}
 
-        {/* Scrollable Tabs */}
-        <div className="flex-1 flex items-center gap-1 overflow-x-auto no-scrollbar app-no-drag py-1">
+        {/* Scrollable Tabs (auto-width so remaining space stays genuinely draggable!) */}
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-1 max-w-[calc(100%-340px)]">
           {snapshot.tabs.map((tab) => {
             const isActive = tab.id === snapshot.activeTabId;
             return (
@@ -178,8 +215,8 @@ export const TopHud: React.FC<TopHudProps> = ({
                 onAuxClick={(e) => {
                   if (e.button === 1) void window.yidai.tabs.close(tab.id);
                 }}
-                className={`group flex items-center gap-1.5 h-[28px] px-2.5 rounded-lg border text-xs cursor-pointer transition-all shrink-0 ${
-                  tab.isPinned ? 'max-w-[96px]' : 'min-w-[110px] max-w-[210px]'
+                className={`app-no-drag group flex items-center gap-1.5 h-[28px] px-2.5 rounded-lg border text-xs cursor-pointer transition-all shrink-0 ${
+                  tab.isPinned ? 'max-w-[96px]' : 'min-w-[100px] max-w-[195px]'
                 } ${isActive ? tabActive : tabInactive}`}
               >
                 {tab.isLoading ? (
@@ -243,12 +280,19 @@ export const TopHud: React.FC<TopHudProps> = ({
 
           <button
             onClick={() => void window.yidai.tabs.create()}
-            className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition ${iconBtn}`}
+            className={`app-no-drag w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition ${iconBtn}`}
             title="開新分頁 (Ctrl+T)"
           >
             <Plus className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Dedicated Draggable Titlebar Spacer (drag to move window, double-click to maximize!) */}
+        <div
+          className="flex-1 min-w-[48px] h-full app-drag"
+          onDoubleClick={() => void window.yidai.window.toggleMaximize()}
+          title="按住拖曳移動視窗，連點兩下最大化／還原"
+        />
 
         {/* Window Controls */}
         <div className="flex items-center gap-0.5 app-no-drag shrink-0 ml-1">
@@ -324,10 +368,10 @@ export const TopHud: React.FC<TopHudProps> = ({
           </button>
         </div>
 
-        {/* Omnibox */}
+        {/* Omnibox with 1-Click Bookmark / Tool List / Read Later / AdBlock */}
         <form
           onSubmit={handleUrlSubmit}
-          className={`yidai-prism-border flex-1 h-[36px] rounded-xl flex items-center px-3 gap-2 transition ${
+          className={`yidai-prism-border flex-1 h-[36px] rounded-xl flex items-center px-3 gap-1.5 transition ${
             snapshot.isNinja
               ? 'bg-[#171024] text-slate-100'
               : isLight
@@ -368,26 +412,54 @@ export const TopHud: React.FC<TopHudProps> = ({
             </button>
           )}
 
-          {/* Bookmark Star */}
+          {/* 1-Click Save to Tools List, Read Later List, and Bookmarks */}
           {activeTab && !activeTab.isHome && (
-            <button
-              type="button"
-              onClick={() =>
-                void window.yidai.bookmarks.toggle({
-                  url: activeTab.url,
-                  title: activeTab.title,
-                  favicon: activeTab.favicon,
-                })
-              }
-              className={`p-1 rounded-md transition ${
-                isBookmarked
-                  ? 'text-amber-400 hover:bg-amber-400/15'
-                  : 'opacity-60 hover:opacity-100 hover:bg-white/10'
-              }`}
-              title={isBookmarked ? '移除書籤 (Ctrl+D)' : '加入書籤 (Ctrl+D)'}
-            >
-              <Star className={`w-3.5 h-3.5 ${isBookmarked ? 'fill-amber-400' : ''}`} />
-            </button>
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => onToggleTool(activeTab)}
+                className={`p-1 rounded-md transition ${
+                  isInTools
+                    ? 'text-sky-400 bg-sky-400/15'
+                    : 'opacity-60 hover:opacity-100 hover:bg-white/10'
+                }`}
+                title={isInTools ? '已加入工具清單（點擊移除）' : '一鍵加入「工具清單」'}
+              >
+                <Wrench className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onToggleReadLater(activeTab)}
+                className={`p-1 rounded-md transition ${
+                  isInReadLater
+                    ? 'text-violet-400 bg-violet-400/15'
+                    : 'opacity-60 hover:opacity-100 hover:bg-white/10'
+                }`}
+                title={isInReadLater ? '已加入稍後瀏覽清單（點擊移除）' : '一鍵加入「稍後瀏覽清單」'}
+              >
+                <Clock className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  void window.yidai.bookmarks.toggle({
+                    url: activeTab.url,
+                    title: activeTab.title,
+                    favicon: activeTab.favicon,
+                  })
+                }
+                className={`p-1 rounded-md transition ${
+                  isBookmarked
+                    ? 'text-amber-400 hover:bg-amber-400/15'
+                    : 'opacity-60 hover:opacity-100 hover:bg-white/10'
+                }`}
+                title={isBookmarked ? '移除書籤 (Ctrl+D)' : '加入書籤 (Ctrl+D)'}
+              >
+                <Star className={`w-3.5 h-3.5 ${isBookmarked ? 'fill-amber-400' : ''}`} />
+              </button>
+            </div>
           )}
 
           {/* Ad Blocker Toggle */}
@@ -416,6 +488,20 @@ export const TopHud: React.FC<TopHudProps> = ({
 
         {/* Quick Actions Toolbar */}
         <div className="flex items-center gap-1 shrink-0">
+          {/* Tools & Read Later Lists Manager */}
+          <button
+            onClick={() => onOpenModal('lists')}
+            className={`relative p-2 rounded-xl transition ${iconBtn}`}
+            title={`工具清單（${snapshot.toolsList.length}）與稍後瀏覽清單（${snapshot.readLaterList.length}）`}
+          >
+            <Layers className="w-4 h-4" />
+            {savedListsCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-sky-500 text-white text-[9px] font-bold flex items-center justify-center">
+                {savedListsCount > 99 ? '99+' : savedListsCount}
+              </span>
+            )}
+          </button>
+
           {/* 1-Click Delete Browsing History */}
           <button
             onClick={onQuickClearHistory}
@@ -427,7 +513,7 @@ export const TopHud: React.FC<TopHudProps> = ({
             title="一鍵刪除全部瀏覽紀錄"
           >
             <Eraser className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">一鍵清紀錄</span>
+            <span className="hidden xl:inline">一鍵清紀錄</span>
           </button>
 
           {/* Ninja Mode Launch */}
@@ -443,16 +529,14 @@ export const TopHud: React.FC<TopHudProps> = ({
             title="開啟忍者模式視窗 (Ctrl+Shift+N)"
           >
             <EyeOff className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">忍者模式</span>
+            <span className="hidden 2xl:inline">忍者模式</span>
           </button>
 
           {/* Auto-Hide / Pin HUD Toggle */}
           <button
             onClick={onToggleHudPin}
             className={`p-2 rounded-xl transition ${
-              snapshot.settings.hudPinned
-                ? 'text-sky-400 bg-sky-500/15'
-                : iconBtn
+              snapshot.settings.hudPinned ? 'text-sky-400 bg-sky-500/15' : iconBtn
             }`}
             title={
               snapshot.settings.hudPinned

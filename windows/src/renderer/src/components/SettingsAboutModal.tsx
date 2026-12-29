@@ -299,7 +299,7 @@ export const SettingsAboutModal: React.FC<SettingsAboutModalProps> = ({
                 <div className="text-base font-bold opacity-75">揖代虛界</div>
               </div>
               <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-sky-500/15 text-sky-400 border border-sky-400/30 font-semibold">
-                版本 v1.0.0 ・ Chromium 核心
+                版本 v1.1.0 ・ Chromium 核心
               </div>
               <p className="max-w-md opacity-75 leading-relaxed">
                 由 <strong>小揖資訊服務</strong> 打造的次世代 Windows 桌面瀏覽器。主打沉浸式無干擾介面、忍者模式無痕隔離、內建廣告過濾、一鍵清除瀏覽紀錄、智慧常用首頁與以圖搜圖，以及常駐可拖拉下載列。

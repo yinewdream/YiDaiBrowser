@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BrowserSettings,
   ImageSearchEngine,
+  ModalKind,
   SearchEngine,
+  TabInfo,
   ToastMessage,
   WindowSnapshot,
 } from '@shared/types';
@@ -13,21 +15,15 @@ import { DownloadDock } from './components/DownloadDock';
 import { AccountModal } from './components/AccountModal';
 import { HistoryBookmarksModal } from './components/HistoryBookmarksModal';
 import { SettingsAboutModal } from './components/SettingsAboutModal';
-
-type ActiveModal =
-  | null
-  | 'history'
-  | 'bookmarks'
-  | 'accounts'
-  | 'settings'
-  | 'about'
-  | 'image-search';
+import { ListsModal } from './components/ListsModal';
+import { HomeSettingsModal } from './components/HomeSettingsModal';
+import { DiscordRpcModal } from './components/DiscordRpcModal';
 
 export default function App() {
   const [snapshot, setSnapshot] = useState<WindowSnapshot | null>(null);
   const [hudHoverOpen, setHudHoverOpen] = useState(false);
   const [findBarOpen, setFindBarOpen] = useState(false);
-  const [activeModal, setActiveModal] = useState<ActiveModal>(null);
+  const [activeModal, setActiveModal] = useState<ModalKind | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const hideTimerRef = useRef<number | null>(null);
@@ -44,7 +40,6 @@ export default function App() {
     []
   );
 
-  // Initial snapshot & live Electron IPC subscriptions
   useEffect(() => {
     void window.yidai.window.getSnapshot().then(setSnapshot);
     const unsubState = window.yidai.onStateChange((next) => {
@@ -103,7 +98,6 @@ export default function App() {
   const downloadDockVisible = Boolean(snapshot?.settings.downloadDockVisible);
   const modalOpen = activeModal !== null;
 
-  // Keep Electron WebContentsView bounds perfectly synchronized with HUD / FindBar / Modals / DownloadDock!
   useEffect(() => {
     if (!snapshot) return;
     void window.yidai.window.setLayout({
@@ -149,6 +143,32 @@ export default function App() {
       'success',
       includeSiteData ? '已完成深層清除' : '已一鍵刪除全部瀏覽紀錄',
       `共清除 ${res.cleared} 筆瀏覽紀錄${includeSiteData ? '與網站快取 / Cookie' : ''}`
+    );
+  };
+
+  const handleToggleTool = async (tab: TabInfo) => {
+    const res = await window.yidai.lists.toggleTool({
+      url: tab.url,
+      title: tab.title,
+      favicon: tab.favicon,
+    });
+    pushToast(
+      'success',
+      res.saved ? '已一鍵加入「工具清單」' : '已從「工具清單」移除',
+      tab.title
+    );
+  };
+
+  const handleToggleReadLater = async (tab: TabInfo) => {
+    const res = await window.yidai.lists.toggleReadLater({
+      url: tab.url,
+      title: tab.title,
+      favicon: tab.favicon,
+    });
+    pushToast(
+      'success',
+      res.saved ? '已一鍵加入「稍後瀏覽清單」' : '已從「稍後瀏覽清單」移除',
+      tab.title
     );
   };
 
@@ -201,6 +221,8 @@ export default function App() {
             })
           }
           onOpenNinja={() => void window.yidai.window.openNinjaWindow()}
+          onToggleTool={(t) => void handleToggleTool(t)}
+          onToggleReadLater={(t) => void handleToggleReadLater(t)}
         />
       )}
 
@@ -220,7 +242,7 @@ export default function App() {
         />
       )}
 
-      {/* Viewport Area: Shows React HomePage on home tabs, or empty host area where Electron WebContentsView sits */}
+      {/* Viewport Area */}
       <div className="flex-1 min-h-0 flex flex-col relative">
         {activeTab?.isHome ? (
           <HomePage
@@ -237,6 +259,7 @@ export default function App() {
             onChangeImageSearchEngine={(engine: ImageSearchEngine) =>
               void handleUpdateSettings({ imageSearchEngine: engine })
             }
+            onOpenModal={(m) => setActiveModal(m)}
           />
         ) : (
           <div className="flex-1 flex items-center justify-center text-xs opacity-40">
@@ -261,6 +284,47 @@ export default function App() {
         <AccountModal
           activeAccount={snapshot.activeAccount}
           accounts={snapshot.accounts}
+          isLight={isLight}
+          onClose={() => setActiveModal(null)}
+          onToast={(type, title, desc) => pushToast(type, title, desc)}
+        />
+      )}
+
+      {activeModal === 'lists' && (
+        <ListsModal
+          toolsList={snapshot.toolsList}
+          readLaterList={snapshot.readLaterList}
+          activeTab={activeTab}
+          isLight={isLight}
+          onClose={() => setActiveModal(null)}
+          onOpenUrl={(url) => {
+            if (activeTab) void window.yidai.tabs.navigate(activeTab.id, url);
+            else void window.yidai.tabs.create(url, true);
+          }}
+          onToggleTool={(t) => void handleToggleTool(t)}
+          onToggleReadLater={(t) => void handleToggleReadLater(t)}
+        />
+      )}
+
+      {activeModal === 'home-settings' && (
+        <HomeSettingsModal
+          activeAccount={snapshot.activeAccount}
+          workspaces={snapshot.workspaces}
+          activeWorkspaceId={snapshot.activeWorkspaceId}
+          homeCustomization={snapshot.homeCustomization}
+          isLight={isLight}
+          onClose={() => setActiveModal(null)}
+          onOpenAccounts={() => setActiveModal('accounts')}
+          onOpenDiscordRpc={() => setActiveModal('discord-rpc')}
+          onToast={(type, title, desc) => pushToast(type, title, desc)}
+        />
+      )}
+
+      {activeModal === 'discord-rpc' && (
+        <DiscordRpcModal
+          activeAccount={snapshot.activeAccount}
+          config={snapshot.discordRpcConfig}
+          status={snapshot.discordRpcStatus}
           isLight={isLight}
           onClose={() => setActiveModal(null)}
           onToast={(type, title, desc) => pushToast(type, title, desc)}

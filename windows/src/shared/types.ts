@@ -36,6 +36,91 @@ export interface OAuthConfigUpdate {
   port?: number;
 }
 
+export interface SavedLinkEntry {
+  id: string;
+  url: string;
+  title: string;
+  favicon?: string;
+  createdAt: number;
+}
+
+export type BookmarkEntry = SavedLinkEntry;
+
+export interface ManualShortcut {
+  id: string;
+  side: 'left' | 'right';
+  title: string;
+  url: string;
+  favicon?: string;
+}
+
+export interface WorkspaceProfile {
+  id: string;
+  name: string;
+  icon: string;
+  color: string;
+  isBuiltin?: boolean;
+  leftShortcuts: ManualShortcut[];
+  rightShortcuts: ManualShortcut[];
+}
+
+export interface LocalAudioTrack {
+  id: string;
+  name: string;
+  filePath: string;
+  mediaUrl: string;
+}
+
+export type MusicSourceType = 'local' | 'youtube' | 'spotify';
+
+export interface HomeCustomization {
+  // Discord-unlocked features (all OFF by default; toggled in Home top-right settings)
+  customBackgroundEnabled: boolean;
+  backgroundType: 'none' | 'image';
+  backgroundImageUrl: string; // data URL, media URL, or https URL
+  backgroundBlur: number; // 0..20
+  backgroundDim: number; // 0..85
+
+  homeMusicEnabled: boolean;
+  musicSourceType: MusicSourceType;
+  musicEmbedUrl: string; // YouTube or Spotify playlist/video/track URL
+  localTracks: LocalAudioTrack[];
+  musicVolume: number; // 0..1
+
+  discordRpcWidgetEnabled: boolean;
+}
+
+export type RpcTimestampMode = 'none' | 'elapsed' | 'countdown' | 'custom_start';
+
+export interface DiscordRpcConfig {
+  enabled: boolean;
+  clientId: string;
+  details: string;
+  state: string;
+  syncActiveTabTitle: boolean;
+  largeImageUrl: string;
+  largeImagePreview: string;
+  largeImageText: string;
+  smallImageUrl: string;
+  smallImagePreview: string;
+  smallImageText: string;
+  timestampMode: RpcTimestampMode;
+  countdownMinutes: number;
+  customStartOffsetMinutes: number;
+  button1Label: string;
+  button1Url: string;
+  button2Label: string;
+  button2Url: string;
+}
+
+export interface DiscordRpcStatus {
+  connected: boolean;
+  active: boolean;
+  error?: string;
+  startedAt?: number;
+  endsAt?: number;
+}
+
 export interface BrowserSettings {
   theme: ThemeMode;
   searchEngine: SearchEngine;
@@ -81,14 +166,6 @@ export interface TopSiteEntry {
   pinned?: boolean;
 }
 
-export interface BookmarkEntry {
-  id: string;
-  url: string;
-  title: string;
-  favicon?: string;
-  createdAt: number;
-}
-
 export type DownloadState =
   | 'progressing'
   | 'paused'
@@ -132,6 +209,13 @@ export interface WindowSnapshot {
   downloads: DownloadItemInfo[];
   findState: FindState;
   bookmarks: BookmarkEntry[];
+  toolsList: SavedLinkEntry[];
+  readLaterList: SavedLinkEntry[];
+  workspaces: WorkspaceProfile[];
+  activeWorkspaceId: string;
+  homeCustomization: HomeCustomization;
+  discordRpcConfig: DiscordRpcConfig;
+  discordRpcStatus: DiscordRpcStatus;
 }
 
 export interface ToastMessage {
@@ -141,6 +225,17 @@ export interface ToastMessage {
   description?: string;
 }
 
+export type ModalKind =
+  | 'history'
+  | 'bookmarks'
+  | 'lists'
+  | 'accounts'
+  | 'settings'
+  | 'about'
+  | 'image-search'
+  | 'home-settings'
+  | 'discord-rpc';
+
 export interface UIEventPayload {
   type:
     | 'focus-url'
@@ -149,7 +244,7 @@ export interface UIEventPayload {
     | 'toggle-find'
     | 'toast'
     | 'toggle-downloads';
-  modal?: 'history' | 'bookmarks' | 'accounts' | 'settings' | 'about' | 'image-search';
+  modal?: ModalKind;
   toast?: Omit<ToastMessage, 'id'>;
 }
 
@@ -203,6 +298,32 @@ export interface YidaiAPI {
     list: () => Promise<BookmarkEntry[]>;
     toggle: (item: { url: string; title: string; favicon?: string }) => Promise<{ bookmarked: boolean; bookmarks: BookmarkEntry[] }>;
     remove: (id: string) => Promise<BookmarkEntry[]>;
+  };
+  lists: {
+    toggleTool: (item: { url: string; title: string; favicon?: string }) => Promise<{ saved: boolean; list: SavedLinkEntry[] }>;
+    removeTool: (id: string) => Promise<SavedLinkEntry[]>;
+    toggleReadLater: (item: { url: string; title: string; favicon?: string }) => Promise<{ saved: boolean; list: SavedLinkEntry[] }>;
+    removeReadLater: (id: string) => Promise<SavedLinkEntry[]>;
+  };
+  workspaces: {
+    select: (workspaceId: string) => Promise<{ workspaces: WorkspaceProfile[]; activeWorkspaceId: string }>;
+    create: (payload: { name: string; icon: string; color: string }) => Promise<{ workspaces: WorkspaceProfile[]; activeWorkspaceId: string }>;
+    update: (payload: { id: string; name?: string; icon?: string; color?: string }) => Promise<WorkspaceProfile[]>;
+    delete: (workspaceId: string) => Promise<{ workspaces: WorkspaceProfile[]; activeWorkspaceId: string }>;
+    addShortcut: (payload: { workspaceId: string; side: 'left' | 'right'; title: string; url: string }) => Promise<WorkspaceProfile[]>;
+    removeShortcut: (payload: { workspaceId: string; side: 'left' | 'right'; shortcutId: string }) => Promise<WorkspaceProfile[]>;
+  };
+  home: {
+    updateCustomization: (partial: Partial<HomeCustomization>) => Promise<HomeCustomization>;
+    pickBackgroundImage: () => Promise<{ ok: boolean; canceled?: boolean; dataUrl?: string }>;
+    pickLocalAudioFiles: () => Promise<{ ok: boolean; canceled?: boolean; tracks?: LocalAudioTrack[] }>;
+    removeLocalTrack: (trackId: string) => Promise<HomeCustomization>;
+  };
+  discordRpc: {
+    updateConfig: (partial: Partial<DiscordRpcConfig>) => Promise<DiscordRpcConfig>;
+    apply: (config?: Partial<DiscordRpcConfig>) => Promise<DiscordRpcStatus>;
+    disconnect: () => Promise<DiscordRpcStatus>;
+    pickPreviewImage: () => Promise<{ ok: boolean; canceled?: boolean; dataUrl?: string }>;
   };
   downloads: {
     list: () => Promise<DownloadItemInfo[]>;

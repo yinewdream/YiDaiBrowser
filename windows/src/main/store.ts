@@ -5,12 +5,17 @@ import { app, safeStorage } from 'electron';
 import {
   BookmarkEntry,
   BrowserSettings,
+  DiscordRpcConfig,
   DownloadItemInfo,
   HistoryEntry,
+  HomeCustomization,
+  LocalAudioTrack,
   OAuthConfigPublic,
   OAuthConfigUpdate,
+  SavedLinkEntry,
   TopSiteEntry,
   UserAccount,
+  WorkspaceProfile,
 } from '../shared/types';
 
 interface StoredAccount extends UserAccount {
@@ -51,6 +56,12 @@ interface ProfileData {
   pinnedTopSites: Array<{ url: string; origin: string; hostname: string; title: string; favicon?: string }>;
   hiddenTopSiteOrigins: string[];
   bookmarks: BookmarkEntry[];
+  toolsList: SavedLinkEntry[];
+  readLaterList: SavedLinkEntry[];
+  workspaces: WorkspaceProfile[];
+  activeWorkspaceId: string;
+  homeCustomization: HomeCustomization;
+  discordRpcConfig: DiscordRpcConfig;
   downloads: DownloadItemInfo[];
 }
 
@@ -64,6 +75,91 @@ const DEFAULT_SETTINGS: BrowserSettings = {
   hudPinned: false,
   downloadDockVisible: true,
   customAdBlockDomains: [],
+};
+
+function createDefaultWorkspaces(): WorkspaceProfile[] {
+  return [
+    {
+      id: 'default',
+      name: '預設',
+      icon: 'sparkles',
+      color: '#38bdf8',
+      isBuiltin: true,
+      leftShortcuts: [],
+      rightShortcuts: [],
+    },
+    {
+      id: 'work',
+      name: '工作',
+      icon: 'briefcase',
+      color: '#3b82f6',
+      isBuiltin: true,
+      leftShortcuts: [],
+      rightShortcuts: [],
+    },
+    {
+      id: 'leisure',
+      name: '休閒',
+      icon: 'gamepad-2',
+      color: '#ec4899',
+      isBuiltin: true,
+      leftShortcuts: [],
+      rightShortcuts: [],
+    },
+    {
+      id: 'dev',
+      name: '開發',
+      icon: 'code-2',
+      color: '#10b981',
+      isBuiltin: true,
+      leftShortcuts: [],
+      rightShortcuts: [],
+    },
+    {
+      id: 'study',
+      name: '學習',
+      icon: 'graduation-cap',
+      color: '#f59e0b',
+      isBuiltin: true,
+      leftShortcuts: [],
+      rightShortcuts: [],
+    },
+  ];
+}
+
+const DEFAULT_HOME_CUSTOMIZATION: HomeCustomization = {
+  customBackgroundEnabled: false,
+  backgroundType: 'none',
+  backgroundImageUrl: '',
+  backgroundBlur: 4,
+  backgroundDim: 40,
+  homeMusicEnabled: false,
+  musicSourceType: 'local',
+  musicEmbedUrl: '',
+  localTracks: [],
+  musicVolume: 0.65,
+  discordRpcWidgetEnabled: false,
+};
+
+const DEFAULT_DISCORD_RPC: DiscordRpcConfig = {
+  enabled: false,
+  clientId: '',
+  details: '正在瀏覽 揖代虛界',
+  state: 'YiDai Browser ・ 小揖資訊服務',
+  syncActiveTabTitle: false,
+  largeImageUrl: '',
+  largeImagePreview: '',
+  largeImageText: 'YiDai Browser 揖代虛界',
+  smallImageUrl: '',
+  smallImagePreview: '',
+  smallImageText: '小揖資訊服務',
+  timestampMode: 'elapsed',
+  countdownMinutes: 25,
+  customStartOffsetMinutes: 0,
+  button1Label: '',
+  button1Url: '',
+  button2Label: '',
+  button2Url: '',
 };
 
 const AVATAR_PALETTE = [
@@ -177,6 +273,7 @@ function verifyPassword(password: string, hash: string, salt: string): boolean {
 export class DataStore {
   private readonly baseDir: string;
   private readonly profilesDir: string;
+  private readonly mediaDir: string;
   private readonly accountsPath: string;
   private readonly oauthPath: string;
   private accountsState: AccountsFile;
@@ -186,12 +283,18 @@ export class DataStore {
   constructor(customBaseDir?: string) {
     this.baseDir = customBaseDir || path.join(app.getPath('userData'), 'yidai-data');
     this.profilesDir = path.join(this.baseDir, 'profiles');
+    this.mediaDir = path.join(this.baseDir, 'media');
     this.accountsPath = path.join(this.baseDir, 'accounts.json');
     this.oauthPath = path.join(this.baseDir, 'oauth.json');
 
     fs.mkdirSync(this.profilesDir, { recursive: true });
+    fs.mkdirSync(this.mediaDir, { recursive: true });
     this.accountsState = this.loadAccounts();
     this.oauthState = this.loadOAuth();
+  }
+
+  getMediaDir(): string {
+    return this.mediaDir;
   }
 
   private readJsonSafe<T>(filePath: string, fallback: T): T {
@@ -236,7 +339,7 @@ export class DataStore {
         return { enc: safeStorage.encryptString(value).toString('base64') };
       }
     } catch {
-      // Fallback to plain local config when OS keyring unavailable
+      // Fallback to local config
     }
     return { plain: value };
   }
@@ -347,6 +450,7 @@ export class DataStore {
     const cached = this.profileCache.get(accountId);
     if (cached) return cached;
 
+    const defaultWorkspaces = createDefaultWorkspaces();
     const fallback: ProfileData = {
       settings: { ...DEFAULT_SETTINGS },
       history: [],
@@ -354,9 +458,29 @@ export class DataStore {
       pinnedTopSites: [],
       hiddenTopSiteOrigins: [],
       bookmarks: [],
+      toolsList: [],
+      readLaterList: [],
+      workspaces: defaultWorkspaces,
+      activeWorkspaceId: 'default',
+      homeCustomization: { ...DEFAULT_HOME_CUSTOMIZATION, localTracks: [] },
+      discordRpcConfig: {
+        ...DEFAULT_DISCORD_RPC,
+        clientId: this.getOAuthSecrets().discordClientId,
+      },
       downloads: [],
     };
-    const loaded = this.readJsonSafe<ProfileData>(this.getProfilePath(accountId), fallback);
+    const loaded = this.readJsonSafe<Partial<ProfileData>>(this.getProfilePath(accountId), fallback);
+
+    // Ensure built-in workspaces exist for migrated v1.0 profiles
+    const loadedWorkspaces = Array.isArray(loaded.workspaces) && loaded.workspaces.length > 0
+      ? loaded.workspaces
+      : defaultWorkspaces;
+
+    const activeWorkspaceId =
+      loaded.activeWorkspaceId && loadedWorkspaces.some((w) => w.id === loaded.activeWorkspaceId)
+        ? loaded.activeWorkspaceId
+        : loadedWorkspaces[0].id;
+
     const merged: ProfileData = {
       ...fallback,
       ...loaded,
@@ -374,6 +498,26 @@ export class DataStore {
         ? loaded.hiddenTopSiteOrigins
         : [],
       bookmarks: Array.isArray(loaded.bookmarks) ? loaded.bookmarks : [],
+      toolsList: Array.isArray(loaded.toolsList) ? loaded.toolsList : [],
+      readLaterList: Array.isArray(loaded.readLaterList) ? loaded.readLaterList : [],
+      workspaces: loadedWorkspaces.map((w) => ({
+        ...w,
+        leftShortcuts: Array.isArray(w.leftShortcuts) ? w.leftShortcuts : [],
+        rightShortcuts: Array.isArray(w.rightShortcuts) ? w.rightShortcuts : [],
+      })),
+      activeWorkspaceId,
+      homeCustomization: {
+        ...DEFAULT_HOME_CUSTOMIZATION,
+        ...(loaded.homeCustomization || {}),
+        localTracks: Array.isArray(loaded.homeCustomization?.localTracks)
+          ? loaded.homeCustomization.localTracks
+          : [],
+      },
+      discordRpcConfig: {
+        ...DEFAULT_DISCORD_RPC,
+        clientId: this.getOAuthSecrets().discordClientId,
+        ...(loaded.discordRpcConfig || {}),
+      },
       downloads: Array.isArray(loaded.downloads) ? loaded.downloads : [],
     };
     this.profileCache.set(accountId, merged);
@@ -574,7 +718,6 @@ export class DataStore {
       return;
     }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
-    // Ignore local OAuth callback URLs
     if (parsed.hostname === '127.0.0.1' && parsed.pathname.startsWith('/auth/')) return;
 
     const profile = this.getProfile(accountId);
@@ -584,7 +727,6 @@ export class DataStore {
       payload.favicon ||
       `https://www.google.com/s2/favicons?domain=${encodeURIComponent(parsed.hostname)}&sz=64`;
 
-    // Deduplicate immediate consecutive visits to the exact same URL within 10s
     const latest = profile.history[0];
     if (latest && latest.url === payload.url && now - latest.visitedAt < 10_000) {
       latest.title = cleanTitle;
@@ -603,7 +745,6 @@ export class DataStore {
       }
     }
 
-    // Aggregate top sites by origin
     const origin = parsed.origin;
     const existingSite = profile.siteVisits[origin];
     if (existingSite) {
@@ -662,7 +803,6 @@ export class DataStore {
     const results: TopSiteEntry[] = [];
     const seenOrigins = new Set<string>();
 
-    // 1. Pinned sites first
     for (const pinned of profile.pinnedTopSites) {
       if (hidden.has(pinned.origin)) continue;
       seenOrigins.add(pinned.origin);
@@ -681,7 +821,6 @@ export class DataStore {
       });
     }
 
-    // 2. Auto-ranked frequent sites from non-Ninja browsing
     const ranked = Object.values(profile.siteVisits)
       .filter((s) => !hidden.has(s.origin) && !seenOrigins.has(s.origin))
       .sort((a, b) => {
@@ -695,7 +834,6 @@ export class DataStore {
       results.push({ ...site, pinned: false });
     }
 
-    // 3. Fill with starter sites only when user has fewer than 6 sites so home looks vibrant
     if (results.length < 6) {
       for (const starter of DEFAULT_STARTER_SITES) {
         if (results.length >= 6) break;
@@ -749,7 +887,7 @@ export class DataStore {
     return this.getTopSites(accountId);
   }
 
-  // ===== Bookmarks =====
+  // ===== Bookmarks, Tools List & Read Later List =====
 
   getBookmarks(accountId: string): BookmarkEntry[] {
     return [...this.getProfile(accountId).bookmarks];
@@ -782,6 +920,259 @@ export class DataStore {
     profile.bookmarks = profile.bookmarks.filter((b) => b.id !== id);
     this.saveProfile(accountId);
     return [...profile.bookmarks];
+  }
+
+  getToolsList(accountId: string): SavedLinkEntry[] {
+    return [...this.getProfile(accountId).toolsList];
+  }
+
+  toggleTool(
+    accountId: string,
+    item: { url: string; title: string; favicon?: string }
+  ): { saved: boolean; list: SavedLinkEntry[] } {
+    const profile = this.getProfile(accountId);
+    const idx = profile.toolsList.findIndex((t) => t.url === item.url);
+    if (idx >= 0) {
+      profile.toolsList.splice(idx, 1);
+      this.saveProfile(accountId);
+      return { saved: false, list: [...profile.toolsList] };
+    }
+    profile.toolsList.unshift({
+      id: crypto.randomUUID(),
+      url: item.url,
+      title: (item.title || '').trim() || item.url,
+      favicon: item.favicon,
+      createdAt: Date.now(),
+    });
+    this.saveProfile(accountId);
+    return { saved: true, list: [...profile.toolsList] };
+  }
+
+  removeTool(accountId: string, id: string): SavedLinkEntry[] {
+    const profile = this.getProfile(accountId);
+    profile.toolsList = profile.toolsList.filter((t) => t.id !== id);
+    this.saveProfile(accountId);
+    return [...profile.toolsList];
+  }
+
+  getReadLaterList(accountId: string): SavedLinkEntry[] {
+    return [...this.getProfile(accountId).readLaterList];
+  }
+
+  toggleReadLater(
+    accountId: string,
+    item: { url: string; title: string; favicon?: string }
+  ): { saved: boolean; list: SavedLinkEntry[] } {
+    const profile = this.getProfile(accountId);
+    const idx = profile.readLaterList.findIndex((t) => t.url === item.url);
+    if (idx >= 0) {
+      profile.readLaterList.splice(idx, 1);
+      this.saveProfile(accountId);
+      return { saved: false, list: [...profile.readLaterList] };
+    }
+    profile.readLaterList.unshift({
+      id: crypto.randomUUID(),
+      url: item.url,
+      title: (item.title || '').trim() || item.url,
+      favicon: item.favicon,
+      createdAt: Date.now(),
+    });
+    this.saveProfile(accountId);
+    return { saved: true, list: [...profile.readLaterList] };
+  }
+
+  removeReadLater(accountId: string, id: string): SavedLinkEntry[] {
+    const profile = this.getProfile(accountId);
+    profile.readLaterList = profile.readLaterList.filter((t) => t.id !== id);
+    this.saveProfile(accountId);
+    return [...profile.readLaterList];
+  }
+
+  // ===== Workspace Profiles (預設 / 工作 / 休閒 / 開發 / 學習 + 自訂) =====
+
+  getWorkspaces(accountId: string): { workspaces: WorkspaceProfile[]; activeWorkspaceId: string } {
+    const p = this.getProfile(accountId);
+    return {
+      workspaces: p.workspaces.map((w) => ({
+        ...w,
+        leftShortcuts: [...w.leftShortcuts],
+        rightShortcuts: [...w.rightShortcuts],
+      })),
+      activeWorkspaceId: p.activeWorkspaceId,
+    };
+  }
+
+  selectWorkspace(accountId: string, workspaceId: string) {
+    const p = this.getProfile(accountId);
+    if (p.workspaces.some((w) => w.id === workspaceId)) {
+      p.activeWorkspaceId = workspaceId;
+      this.saveProfile(accountId);
+    }
+    return this.getWorkspaces(accountId);
+  }
+
+  createWorkspace(accountId: string, payload: { name: string; icon: string; color: string }) {
+    const p = this.getProfile(accountId);
+    const name = payload.name.trim() || '自訂設定檔';
+    const created: WorkspaceProfile = {
+      id: `ws-${crypto.randomUUID()}`,
+      name,
+      icon: payload.icon || 'sparkles',
+      color: payload.color || '#38bdf8',
+      isBuiltin: false,
+      leftShortcuts: [],
+      rightShortcuts: [],
+    };
+    p.workspaces.push(created);
+    p.activeWorkspaceId = created.id;
+    this.saveProfile(accountId);
+    return this.getWorkspaces(accountId);
+  }
+
+  updateWorkspace(
+    accountId: string,
+    payload: { id: string; name?: string; icon?: string; color?: string }
+  ): WorkspaceProfile[] {
+    const p = this.getProfile(accountId);
+    const target = p.workspaces.find((w) => w.id === payload.id);
+    if (target) {
+      if (typeof payload.name === 'string' && payload.name.trim()) target.name = payload.name.trim();
+      if (typeof payload.icon === 'string' && payload.icon.trim()) target.icon = payload.icon.trim();
+      if (typeof payload.color === 'string' && payload.color.trim()) target.color = payload.color.trim();
+      this.saveProfile(accountId);
+    }
+    return this.getWorkspaces(accountId).workspaces;
+  }
+
+  deleteWorkspace(accountId: string, workspaceId: string) {
+    const p = this.getProfile(accountId);
+    if (workspaceId === 'default' || p.workspaces.length <= 1) {
+      return this.getWorkspaces(accountId);
+    }
+    p.workspaces = p.workspaces.filter((w) => w.id !== workspaceId);
+    if (p.activeWorkspaceId === workspaceId) {
+      p.activeWorkspaceId = p.workspaces[0].id;
+    }
+    this.saveProfile(accountId);
+    return this.getWorkspaces(accountId);
+  }
+
+  addWorkspaceShortcut(
+    accountId: string,
+    payload: { workspaceId: string; side: 'left' | 'right'; title: string; url: string }
+  ): WorkspaceProfile[] {
+    const p = this.getProfile(accountId);
+    const ws = p.workspaces.find((w) => w.id === payload.workspaceId);
+    if (!ws) return this.getWorkspaces(accountId).workspaces;
+
+    let normalizedUrl = payload.url.trim();
+    if (!normalizedUrl) return this.getWorkspaces(accountId).workspaces;
+    if (!/^https?:\/\//i.test(normalizedUrl)) normalizedUrl = `https://${normalizedUrl}`;
+
+    let hostname = normalizedUrl;
+    try {
+      hostname = new URL(normalizedUrl).hostname;
+    } catch {
+      // keep raw
+    }
+
+    const entry = {
+      id: crypto.randomUUID(),
+      side: payload.side,
+      title: payload.title.trim() || hostname,
+      url: normalizedUrl,
+      favicon: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(hostname)}&sz=64`,
+    };
+    if (payload.side === 'left') ws.leftShortcuts.push(entry);
+    else ws.rightShortcuts.push(entry);
+
+    this.saveProfile(accountId);
+    return this.getWorkspaces(accountId).workspaces;
+  }
+
+  removeWorkspaceShortcut(
+    accountId: string,
+    payload: { workspaceId: string; side: 'left' | 'right'; shortcutId: string }
+  ): WorkspaceProfile[] {
+    const p = this.getProfile(accountId);
+    const ws = p.workspaces.find((w) => w.id === payload.workspaceId);
+    if (!ws) return this.getWorkspaces(accountId).workspaces;
+
+    if (payload.side === 'left') {
+      ws.leftShortcuts = ws.leftShortcuts.filter((s) => s.id !== payload.shortcutId);
+    } else {
+      ws.rightShortcuts = ws.rightShortcuts.filter((s) => s.id !== payload.shortcutId);
+    }
+    this.saveProfile(accountId);
+    return this.getWorkspaces(accountId).workspaces;
+  }
+
+  // ===== Home Customization (Discord-Unlocked Background / Music / RPC Widget) =====
+
+  getHomeCustomization(accountId: string): HomeCustomization {
+    const h = this.getProfile(accountId).homeCustomization;
+    return { ...h, localTracks: [...h.localTracks] };
+  }
+
+  updateHomeCustomization(
+    accountId: string,
+    partial: Partial<HomeCustomization>
+  ): HomeCustomization {
+    const p = this.getProfile(accountId);
+    p.homeCustomization = {
+      ...p.homeCustomization,
+      ...partial,
+      localTracks: partial.localTracks ?? p.homeCustomization.localTracks,
+    };
+    this.saveProfile(accountId);
+    return this.getHomeCustomization(accountId);
+  }
+
+  addLocalAudioTracks(accountId: string, tracks: LocalAudioTrack[]): HomeCustomization {
+    const p = this.getProfile(accountId);
+    p.homeCustomization.localTracks.push(...tracks);
+    this.saveProfile(accountId);
+    return this.getHomeCustomization(accountId);
+  }
+
+  removeLocalAudioTrack(accountId: string, trackId: string): HomeCustomization {
+    const p = this.getProfile(accountId);
+    const removed = p.homeCustomization.localTracks.find((t) => t.id === trackId);
+    p.homeCustomization.localTracks = p.homeCustomization.localTracks.filter(
+      (t) => t.id !== trackId
+    );
+    if (removed && removed.filePath.startsWith(this.mediaDir) && fs.existsSync(removed.filePath)) {
+      try {
+        fs.unlinkSync(removed.filePath);
+      } catch {
+        // ignore
+      }
+    }
+    this.saveProfile(accountId);
+    return this.getHomeCustomization(accountId);
+  }
+
+  // ===== Discord RPC Config =====
+
+  getDiscordRpcConfig(accountId: string): DiscordRpcConfig {
+    const cfg = this.getProfile(accountId).discordRpcConfig;
+    return {
+      ...cfg,
+      clientId: cfg.clientId || this.getOAuthSecrets().discordClientId,
+    };
+  }
+
+  updateDiscordRpcConfig(
+    accountId: string,
+    partial: Partial<DiscordRpcConfig>
+  ): DiscordRpcConfig {
+    const p = this.getProfile(accountId);
+    p.discordRpcConfig = {
+      ...p.discordRpcConfig,
+      ...partial,
+    };
+    this.saveProfile(accountId);
+    return this.getDiscordRpcConfig(accountId);
   }
 
   // ===== Downloads =====
