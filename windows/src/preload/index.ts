@@ -1,0 +1,112 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import {
+  BrowserSettings,
+  ImageSearchEngine,
+  LayoutStatePayload,
+  OAuthConfigUpdate,
+  UIEventPayload,
+  WindowSnapshot,
+  YidaiAPI,
+} from '../shared/types';
+
+const yidaiApi: YidaiAPI = {
+  window: {
+    getSnapshot: () => ipcRenderer.invoke('window:get-snapshot'),
+    minimize: () => ipcRenderer.invoke('window:minimize'),
+    toggleMaximize: () => ipcRenderer.invoke('window:toggle-maximize'),
+    close: () => ipcRenderer.invoke('window:close'),
+    openNormalWindow: (url?: string) => ipcRenderer.invoke('window:open-normal', url),
+    openNinjaWindow: (url?: string) => ipcRenderer.invoke('window:open-ninja', url),
+    setLayout: (layout: LayoutStatePayload) => ipcRenderer.invoke('window:set-layout', layout),
+  },
+  tabs: {
+    create: (url?: string, activate = true) => ipcRenderer.invoke('tabs:create', url, activate),
+    close: (tabId: string) => ipcRenderer.invoke('tabs:close', tabId),
+    reopenClosed: () => ipcRenderer.invoke('tabs:reopen-closed'),
+    activate: (tabId: string) => ipcRenderer.invoke('tabs:activate', tabId),
+    navigate: (tabId: string, input: string) => ipcRenderer.invoke('tabs:navigate', tabId, input),
+    goBack: (tabId: string) => ipcRenderer.invoke('tabs:go-back', tabId),
+    goForward: (tabId: string) => ipcRenderer.invoke('tabs:go-forward', tabId),
+    reload: (tabId: string, hard = false) => ipcRenderer.invoke('tabs:reload', tabId, hard),
+    stop: (tabId: string) => ipcRenderer.invoke('tabs:stop', tabId),
+    goHome: (tabId: string) => ipcRenderer.invoke('tabs:go-home', tabId),
+    toggleMute: (tabId: string) => ipcRenderer.invoke('tabs:toggle-mute', tabId),
+    togglePin: (tabId: string) => ipcRenderer.invoke('tabs:toggle-pin', tabId),
+    duplicate: (tabId: string) => ipcRenderer.invoke('tabs:duplicate', tabId),
+    openDevTools: (tabId: string) => ipcRenderer.invoke('tabs:open-devtools', tabId),
+    zoom: (tabId: string, action: 'in' | 'out' | 'reset') =>
+      ipcRenderer.invoke('tabs:zoom', tabId, action),
+  },
+  find: {
+    query: (text: string, forward = true, findNext = false) =>
+      ipcRenderer.invoke('find:query', text, forward, findNext),
+    stop: () => ipcRenderer.invoke('find:stop'),
+  },
+  history: {
+    list: (query?: string) => ipcRenderer.invoke('history:list', query),
+    deleteItem: (id: string) => ipcRenderer.invoke('history:delete-item', id),
+    clearAll: (includeSiteData = false) =>
+      ipcRenderer.invoke('history:clear-all', includeSiteData),
+    getTopSites: () => ipcRenderer.invoke('history:top-sites'),
+    pinTopSite: (site) => ipcRenderer.invoke('history:pin-top-site', site),
+    hideTopSite: (origin: string) => ipcRenderer.invoke('history:hide-top-site', origin),
+  },
+  bookmarks: {
+    list: () => ipcRenderer.invoke('bookmarks:list'),
+    toggle: (item) => ipcRenderer.invoke('bookmarks:toggle', item),
+    remove: (id: string) => ipcRenderer.invoke('bookmarks:remove', id),
+  },
+  downloads: {
+    list: () => ipcRenderer.invoke('downloads:list'),
+    open: (id: string) => ipcRenderer.invoke('downloads:open', id),
+    showInFolder: (id: string) => ipcRenderer.invoke('downloads:show-in-folder', id),
+    pause: (id: string) => ipcRenderer.invoke('downloads:pause', id),
+    resume: (id: string) => ipcRenderer.invoke('downloads:resume', id),
+    cancel: (id: string) => ipcRenderer.invoke('downloads:cancel', id),
+    remove: (id: string) => ipcRenderer.invoke('downloads:remove', id),
+    clearCompleted: () => ipcRenderer.invoke('downloads:clear-completed'),
+    startDrag: (id: string) => ipcRenderer.send('downloads:start-drag', id),
+  },
+  settings: {
+    update: (partial: Partial<BrowserSettings>) => ipcRenderer.invoke('settings:update', partial),
+  },
+  accounts: {
+    list: () => ipcRenderer.invoke('accounts:list'),
+    registerLocal: (payload) => ipcRenderer.invoke('accounts:register-local', payload),
+    loginLocal: (payload) => ipcRenderer.invoke('accounts:login-local', payload),
+    loginWithOAuth: (provider: 'google' | 'discord') =>
+      ipcRenderer.invoke('accounts:login-oauth', provider),
+    switchAccount: (accountId: string) => ipcRenderer.invoke('accounts:switch', accountId),
+    logoutToGuest: () => ipcRenderer.invoke('accounts:logout'),
+    deleteAccount: (accountId: string) => ipcRenderer.invoke('accounts:delete', accountId),
+    getOAuthConfig: () => ipcRenderer.invoke('accounts:oauth-get'),
+    saveOAuthConfig: (update: OAuthConfigUpdate) =>
+      ipcRenderer.invoke('accounts:oauth-save', update),
+  },
+  imageSearch: {
+    searchByUrl: (imageUrl: string, engine?: ImageSearchEngine) =>
+      ipcRenderer.invoke('image-search:url', imageUrl, engine),
+    searchByFile: (filePath: string, engine?: ImageSearchEngine) =>
+      ipcRenderer.invoke('image-search:file', filePath, engine),
+    searchByDataUrl: (dataUrl: string, engine?: ImageSearchEngine) =>
+      ipcRenderer.invoke('image-search:data-url', dataUrl, engine),
+    pickFileAndSearch: (engine?: ImageSearchEngine) =>
+      ipcRenderer.invoke('image-search:pick', engine),
+  },
+  onStateChange: (callback: (snapshot: WindowSnapshot) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, snapshot: WindowSnapshot) => {
+      callback(snapshot);
+    };
+    ipcRenderer.on('yidai:state', handler);
+    return () => ipcRenderer.removeListener('yidai:state', handler);
+  },
+  onUIEvent: (callback: (event: UIEventPayload) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: UIEventPayload) => {
+      callback(payload);
+    };
+    ipcRenderer.on('yidai:ui-event', handler);
+    return () => ipcRenderer.removeListener('yidai:ui-event', handler);
+  },
+};
+
+contextBridge.exposeInMainWorld('yidai', yidaiApi);

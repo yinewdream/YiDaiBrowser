@@ -1,0 +1,554 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Bookmark,
+  Download,
+  Eraser,
+  Globe,
+  History,
+  Home,
+  Lock,
+  Maximize2,
+  Minimize2,
+  Minus,
+  Moon,
+  Pin,
+  PinOff,
+  Plus,
+  RotateCw,
+  Settings,
+  Shield,
+  ShieldOff,
+  Star,
+  Sun,
+  Volume2,
+  VolumeX,
+  X,
+  EyeOff,
+  Square,
+} from 'lucide-react';
+import { TabInfo, WindowSnapshot } from '@shared/types';
+
+interface TopHudProps {
+  snapshot: WindowSnapshot;
+  hudExpanded: boolean;
+  isLight: boolean;
+  urlInputRef: React.RefObject<HTMLInputElement>;
+  onHoverEnter: () => void;
+  onHoverLeave: () => void;
+  onOpenModal: (modal: 'history' | 'bookmarks' | 'accounts' | 'settings' | 'about' | 'image-search') => void;
+  onQuickClearHistory: () => void;
+  onToggleAdBlock: () => void;
+  onToggleTheme: () => void;
+  onToggleHudPin: () => void;
+  onToggleDownloadDock: () => void;
+  onOpenNinja: () => void;
+}
+
+export const TopHud: React.FC<TopHudProps> = ({
+  snapshot,
+  hudExpanded,
+  isLight,
+  urlInputRef,
+  onHoverEnter,
+  onHoverLeave,
+  onOpenModal,
+  onQuickClearHistory,
+  onToggleAdBlock,
+  onToggleTheme,
+  onToggleHudPin,
+  onToggleDownloadDock,
+  onOpenNinja,
+}) => {
+  const activeTab: TabInfo | undefined = snapshot.tabs.find(
+    (t) => t.id === snapshot.activeTabId
+  );
+  const [urlValue, setUrlValue] = useState(activeTab?.displayUrl || '');
+  const [isEditingUrl, setIsEditingUrl] = useState(false);
+
+  useEffect(() => {
+    if (!isEditingUrl) {
+      setUrlValue(activeTab?.displayUrl || '');
+    }
+  }, [activeTab?.id, activeTab?.displayUrl, isEditingUrl]);
+
+  const isBookmarked = Boolean(
+    activeTab &&
+      !activeTab.isHome &&
+      snapshot.bookmarks.some((b) => b.url === activeTab.url)
+  );
+
+  const logoSrc = isLight ? './assets/logo-light.png' : './assets/logo-dark.png';
+  const showFullHud = hudExpanded || snapshot.settings.hudPinned || Boolean(activeTab?.isHome);
+
+  const handleUrlSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeTab) return;
+    setIsEditingUrl(false);
+    urlInputRef.current?.blur();
+    void window.yidai.tabs.navigate(activeTab.id, urlValue);
+  };
+
+  // Collapsed 6px razor-thin sensor strip when browsing webpages cleanly!
+  if (!showFullHud) {
+    return (
+      <div
+        onMouseEnter={onHoverEnter}
+        onClick={onHoverEnter}
+        className={`h-[6px] w-full flex items-center justify-center cursor-pointer transition-colors relative z-40 ${
+          snapshot.isNinja
+            ? 'bg-[#090612]'
+            : isLight
+              ? 'bg-[#eef1f8]'
+              : 'bg-[#07090f]'
+        }`}
+        title="移至此處或按 Ctrl+L 顯示控制列"
+      >
+        <div
+          className={`h-[3px] w-16 rounded-full opacity-75 hover:opacity-100 hover:w-24 transition-all ${
+            snapshot.isNinja ? 'yidai-ninja-line' : 'yidai-prism-line'
+          }`}
+        />
+      </div>
+    );
+  }
+
+  const shellBg = snapshot.isNinja
+    ? 'bg-[#0c0716]/95 border-purple-500/25 text-slate-100'
+    : isLight
+      ? 'bg-white/90 border-slate-200/90 text-slate-800'
+      : 'bg-[#0b101b]/95 border-slate-700/50 text-slate-100';
+
+  const tabInactive = snapshot.isNinja
+    ? 'bg-white/5 hover:bg-purple-500/15 text-slate-300 border-transparent'
+    : isLight
+      ? 'bg-slate-100/80 hover:bg-slate-200/80 text-slate-600 border-transparent'
+      : 'bg-white/[0.04] hover:bg-white/[0.09] text-slate-300 border-transparent';
+
+  const tabActive = snapshot.isNinja
+    ? 'bg-purple-500/25 text-white border-purple-400/40 shadow-[0_0_16px_rgba(168,85,247,0.22)]'
+    : isLight
+      ? 'bg-white text-slate-900 border-violet-300/80 shadow-sm'
+      : 'bg-slate-800/95 text-white border-sky-400/40 shadow-[0_0_16px_rgba(56,189,248,0.18)]';
+
+  const iconBtn = snapshot.isNinja
+    ? 'text-slate-300 hover:text-white hover:bg-purple-500/20'
+    : isLight
+      ? 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/70'
+      : 'text-slate-300 hover:text-white hover:bg-white/10';
+
+  return (
+    <header
+      onMouseEnter={onHoverEnter}
+      onMouseLeave={() => {
+        if (!isEditingUrl) onHoverLeave();
+      }}
+      className={`h-[92px] w-full flex flex-col border-b backdrop-blur-xl transition-all z-40 ${shellBg}`}
+    >
+      {/* Row 1: Tabs & Frameless Window Controls (38px) */}
+      <div className="h-[38px] flex items-center px-2 gap-1.5 app-drag">
+        {/* Brand Logo Badge */}
+        <button
+          onClick={() => onOpenModal('about')}
+          className="app-no-drag flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-white/10 transition shrink-0"
+          title="關於 YiDai Browser（揖代虛界）— 小揖資訊服務"
+        >
+          <img src={logoSrc} alt="YiDai Logo" className="w-5 h-5 object-contain" />
+          <span className="text-xs font-bold tracking-wide hidden sm:inline">
+            {snapshot.isNinja ? '忍者模式' : '揖代虛界'}
+          </span>
+        </button>
+
+        {snapshot.isNinja && (
+          <span className="app-no-drag inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gradient-to-r from-purple-600/30 to-rose-500/30 border border-purple-400/40 text-purple-200 shrink-0">
+            <EyeOff className="w-3 h-3" />
+            無痕隱身
+          </span>
+        )}
+
+        {/* Scrollable Tabs */}
+        <div className="flex-1 flex items-center gap-1 overflow-x-auto no-scrollbar app-no-drag py-1">
+          {snapshot.tabs.map((tab) => {
+            const isActive = tab.id === snapshot.activeTabId;
+            return (
+              <div
+                key={tab.id}
+                onClick={() => void window.yidai.tabs.activate(tab.id)}
+                onAuxClick={(e) => {
+                  if (e.button === 1) void window.yidai.tabs.close(tab.id);
+                }}
+                className={`group flex items-center gap-1.5 h-[28px] px-2.5 rounded-lg border text-xs cursor-pointer transition-all shrink-0 ${
+                  tab.isPinned ? 'max-w-[96px]' : 'min-w-[110px] max-w-[210px]'
+                } ${isActive ? tabActive : tabInactive}`}
+              >
+                {tab.isLoading ? (
+                  <RotateCw className="w-3.5 h-3.5 animate-spin text-sky-400 shrink-0" />
+                ) : tab.isHome ? (
+                  <img src={logoSrc} alt="" className="w-3.5 h-3.5 object-contain shrink-0" />
+                ) : tab.favicon ? (
+                  <img
+                    src={tab.favicon}
+                    alt=""
+                    className="w-3.5 h-3.5 rounded-sm object-contain shrink-0"
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).style.display = 'none';
+                    }}
+                  />
+                ) : (
+                  <Globe className="w-3.5 h-3.5 opacity-60 shrink-0" />
+                )}
+
+                <span className="truncate flex-1 font-medium">{tab.title || '新分頁'}</span>
+
+                {tab.isMuted && (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void window.yidai.tabs.toggleMute(tab.id);
+                    }}
+                    className="p-0.5 rounded hover:bg-white/15 shrink-0"
+                    title="取消靜音"
+                  >
+                    <VolumeX className="w-3 h-3 text-rose-400" />
+                  </button>
+                )}
+
+                {!tab.isHome && !tab.isMuted && isActive && (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void window.yidai.tabs.toggleMute(tab.id);
+                    }}
+                    className="opacity-0 group-hover:opacity-75 hover:!opacity-100 p-0.5 rounded hover:bg-white/15 shrink-0 transition"
+                    title="靜音分頁"
+                  >
+                    <Volume2 className="w-3 h-3" />
+                  </button>
+                )}
+
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void window.yidai.tabs.close(tab.id);
+                  }}
+                  className="opacity-60 hover:opacity-100 p-0.5 rounded hover:bg-rose-500/20 hover:text-rose-400 shrink-0 transition"
+                  title="關閉分頁 (Ctrl+W)"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            );
+          })}
+
+          <button
+            onClick={() => void window.yidai.tabs.create()}
+            className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition ${iconBtn}`}
+            title="開新分頁 (Ctrl+T)"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Window Controls */}
+        <div className="flex items-center gap-0.5 app-no-drag shrink-0 ml-1">
+          <button
+            onClick={() => void window.yidai.window.minimize()}
+            className={`w-8 h-7 rounded-md flex items-center justify-center transition ${iconBtn}`}
+            title="最小化"
+          >
+            <Minus className="w-3.5 h-3.5" />
+          </button>
+          <button
+            onClick={() => void window.yidai.window.toggleMaximize()}
+            className={`w-8 h-7 rounded-md flex items-center justify-center transition ${iconBtn}`}
+            title={snapshot.isMaximized ? '還原視窗' : '最大化'}
+          >
+            {snapshot.isMaximized ? (
+              <Minimize2 className="w-3.5 h-3.5" />
+            ) : (
+              <Square className="w-3 h-3" />
+            )}
+          </button>
+          <button
+            onClick={() => void window.yidai.window.close()}
+            className="w-8 h-7 rounded-md flex items-center justify-center text-slate-400 hover:bg-rose-500 hover:text-white transition"
+            title="關閉視窗"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Row 2: Navigation, Prismatic Omnibox & Quick Feature Controls (54px) */}
+      <div className="h-[54px] flex items-center gap-1.5 px-3 app-no-drag">
+        {/* Nav buttons */}
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            onClick={() => activeTab && void window.yidai.tabs.goBack(activeTab.id)}
+            disabled={!activeTab || (!activeTab.canGoBack && activeTab.isHome)}
+            className={`p-1.5 rounded-lg transition disabled:opacity-30 ${iconBtn}`}
+            title="上一頁 (Alt+←)"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => activeTab && void window.yidai.tabs.goForward(activeTab.id)}
+            disabled={!activeTab?.canGoForward}
+            className={`p-1.5 rounded-lg transition disabled:opacity-30 ${iconBtn}`}
+            title="下一頁 (Alt+→)"
+          >
+            <ArrowRight className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => {
+              if (!activeTab) return;
+              if (activeTab.isLoading) void window.yidai.tabs.stop(activeTab.id);
+              else void window.yidai.tabs.reload(activeTab.id);
+            }}
+            className={`p-1.5 rounded-lg transition ${iconBtn}`}
+            title={activeTab?.isLoading ? '停止載入 (Esc)' : '重新整理 (Ctrl+R)'}
+          >
+            {activeTab?.isLoading ? (
+              <X className="w-4 h-4" />
+            ) : (
+              <RotateCw className="w-4 h-4" />
+            )}
+          </button>
+          <button
+            onClick={() => activeTab && void window.yidai.tabs.goHome(activeTab.id)}
+            className={`p-1.5 rounded-lg transition ${iconBtn}`}
+            title="回到首頁"
+          >
+            <Home className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Omnibox */}
+        <form
+          onSubmit={handleUrlSubmit}
+          className={`yidai-prism-border flex-1 h-[36px] rounded-xl flex items-center px-3 gap-2 transition ${
+            snapshot.isNinja
+              ? 'bg-[#171024] text-slate-100'
+              : isLight
+                ? 'bg-slate-100/90 text-slate-900'
+                : 'bg-[#111827]/95 text-slate-100'
+          }`}
+        >
+          {snapshot.isNinja ? (
+            <EyeOff className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+          ) : activeTab?.url.startsWith('https://') ? (
+            <Lock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          ) : (
+            <Globe className="w-3.5 h-3.5 opacity-50 shrink-0" />
+          )}
+
+          <input
+            ref={urlInputRef}
+            type="text"
+            value={urlValue}
+            onFocus={(e) => {
+              setIsEditingUrl(true);
+              e.currentTarget.select();
+            }}
+            onBlur={() => setIsEditingUrl(false)}
+            onChange={(e) => setUrlValue(e.target.value)}
+            placeholder="輸入網址或搜尋關鍵字... (Ctrl+L)"
+            className="flex-1 bg-transparent outline-none text-[13px] placeholder:opacity-50"
+          />
+
+          {activeTab && !activeTab.isHome && activeTab.zoomFactor !== 1 && (
+            <button
+              type="button"
+              onClick={() => void window.yidai.tabs.zoom(activeTab.id, 'reset')}
+              className="text-[11px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-400 hover:bg-sky-500/30"
+              title="重設縮放 (Ctrl+0)"
+            >
+              {Math.round(activeTab.zoomFactor * 100)}%
+            </button>
+          )}
+
+          {/* Bookmark Star */}
+          {activeTab && !activeTab.isHome && (
+            <button
+              type="button"
+              onClick={() =>
+                void window.yidai.bookmarks.toggle({
+                  url: activeTab.url,
+                  title: activeTab.title,
+                  favicon: activeTab.favicon,
+                })
+              }
+              className={`p-1 rounded-md transition ${
+                isBookmarked
+                  ? 'text-amber-400 hover:bg-amber-400/15'
+                  : 'opacity-60 hover:opacity-100 hover:bg-white/10'
+              }`}
+              title={isBookmarked ? '移除書籤 (Ctrl+D)' : '加入書籤 (Ctrl+D)'}
+            >
+              <Star className={`w-3.5 h-3.5 ${isBookmarked ? 'fill-amber-400' : ''}`} />
+            </button>
+          )}
+
+          {/* Ad Blocker Toggle */}
+          <button
+            type="button"
+            onClick={onToggleAdBlock}
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold transition ${
+              snapshot.settings.adBlockEnabled
+                ? 'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 border border-emerald-500/30'
+                : 'bg-slate-500/15 text-slate-400 hover:bg-slate-500/25 border border-transparent'
+            }`}
+            title={
+              snapshot.settings.adBlockEnabled
+                ? `廣告過濾：開啟（本視窗已攔截 ${snapshot.totalBlockedAds} 次）點擊關閉`
+                : '廣告過濾：已關閉（點擊開啟）'
+            }
+          >
+            {snapshot.settings.adBlockEnabled ? (
+              <Shield className="w-3.5 h-3.5" />
+            ) : (
+              <ShieldOff className="w-3.5 h-3.5" />
+            )}
+            <span>{snapshot.settings.adBlockEnabled ? snapshot.totalBlockedAds : '關'}</span>
+          </button>
+        </form>
+
+        {/* Quick Actions Toolbar */}
+        <div className="flex items-center gap-1 shrink-0">
+          {/* 1-Click Delete Browsing History */}
+          <button
+            onClick={onQuickClearHistory}
+            className={`flex items-center gap-1 px-2.5 h-[34px] rounded-xl text-xs font-medium transition border ${
+              isLight
+                ? 'bg-rose-50 text-rose-600 border-rose-200 hover:bg-rose-100'
+                : 'bg-rose-500/12 text-rose-300 border-rose-500/25 hover:bg-rose-500/22'
+            }`}
+            title="一鍵刪除全部瀏覽紀錄"
+          >
+            <Eraser className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">一鍵清紀錄</span>
+          </button>
+
+          {/* Ninja Mode Launch */}
+          <button
+            onClick={onOpenNinja}
+            className={`flex items-center gap-1 px-2.5 h-[34px] rounded-xl text-xs font-medium transition border ${
+              snapshot.isNinja
+                ? 'bg-purple-500/30 text-purple-100 border-purple-400/50'
+                : isLight
+                  ? 'bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100'
+                  : 'bg-purple-500/15 text-purple-300 border-purple-500/30 hover:bg-purple-500/25'
+            }`}
+            title="開啟忍者模式視窗 (Ctrl+Shift+N)"
+          >
+            <EyeOff className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">忍者模式</span>
+          </button>
+
+          {/* Auto-Hide / Pin HUD Toggle */}
+          <button
+            onClick={onToggleHudPin}
+            className={`p-2 rounded-xl transition ${
+              snapshot.settings.hudPinned
+                ? 'text-sky-400 bg-sky-500/15'
+                : iconBtn
+            }`}
+            title={
+              snapshot.settings.hudPinned
+                ? '已釘選網址列（點擊恢復自動隱藏潔淨模式）'
+                : '目前為潔淨自動隱藏模式（點擊釘選常駐）'
+            }
+          >
+            {snapshot.settings.hudPinned ? (
+              <Pin className="w-4 h-4" />
+            ) : (
+              <PinOff className="w-4 h-4" />
+            )}
+          </button>
+
+          {/* Light / Dark Theme Toggle */}
+          {!snapshot.isNinja && (
+            <button
+              onClick={onToggleTheme}
+              className={`p-2 rounded-xl transition ${iconBtn}`}
+              title={isLight ? '切換黑暗主題（白色 Logo）' : '切換明亮主題（黑色 Logo）'}
+            >
+              {isLight ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4 text-amber-300" />}
+            </button>
+          )}
+
+          {/* Bookmarks */}
+          <button
+            onClick={() => onOpenModal('bookmarks')}
+            className={`p-2 rounded-xl transition ${iconBtn}`}
+            title="書籤管理 (Ctrl+Shift+B)"
+          >
+            <Bookmark className="w-4 h-4" />
+          </button>
+
+          {/* History */}
+          <button
+            onClick={() => onOpenModal('history')}
+            className={`p-2 rounded-xl transition ${iconBtn}`}
+            title="瀏覽紀錄 (Ctrl+H)"
+          >
+            <History className="w-4 h-4" />
+          </button>
+
+          {/* Download Dock Toggle */}
+          <button
+            onClick={onToggleDownloadDock}
+            className={`p-2 rounded-xl transition relative ${
+              snapshot.settings.downloadDockVisible ? 'text-sky-400 bg-sky-500/15' : iconBtn
+            }`}
+            title="切換常駐下載拖拉列 (Ctrl+J)"
+          >
+            <Download className="w-4 h-4" />
+            {snapshot.downloads.some((d) => d.state === 'progressing') && (
+              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+            )}
+          </button>
+
+          {/* Settings */}
+          <button
+            onClick={() => onOpenModal('settings')}
+            className={`p-2 rounded-xl transition ${iconBtn}`}
+            title="瀏覽器設定與快捷鍵"
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+
+          {/* Account Pill */}
+          <button
+            onClick={() => onOpenModal('accounts')}
+            className={`flex items-center gap-2 pl-1 pr-2.5 h-[34px] rounded-full border transition ml-0.5 ${
+              isLight
+                ? 'bg-slate-100 border-slate-200 hover:bg-slate-200/80 text-slate-800'
+                : 'bg-white/[0.06] border-white/10 hover:bg-white/[0.12] text-slate-100'
+            }`}
+            title={`帳號中心：${snapshot.activeAccount.displayName}`}
+          >
+            {snapshot.activeAccount.avatarUrl ? (
+              <img
+                src={snapshot.activeAccount.avatarUrl}
+                alt={snapshot.activeAccount.displayName}
+                className="w-6 h-6 rounded-full object-cover"
+              />
+            ) : (
+              <div
+                className="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold text-white"
+                style={{ backgroundColor: snapshot.activeAccount.avatarColor }}
+              >
+                {snapshot.activeAccount.displayName.slice(0, 1).toUpperCase()}
+              </div>
+            )}
+            <span className="text-xs font-medium max-w-[82px] truncate hidden md:inline">
+              {snapshot.activeAccount.displayName}
+            </span>
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+};

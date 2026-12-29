@@ -1,0 +1,315 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  BrowserSettings,
+  ImageSearchEngine,
+  SearchEngine,
+  ToastMessage,
+  WindowSnapshot,
+} from '@shared/types';
+import { TopHud } from './components/TopHud';
+import { FindBar } from './components/FindBar';
+import { HomePage } from './components/HomePage';
+import { DownloadDock } from './components/DownloadDock';
+import { AccountModal } from './components/AccountModal';
+import { HistoryBookmarksModal } from './components/HistoryBookmarksModal';
+import { SettingsAboutModal } from './components/SettingsAboutModal';
+
+type ActiveModal =
+  | null
+  | 'history'
+  | 'bookmarks'
+  | 'accounts'
+  | 'settings'
+  | 'about'
+  | 'image-search';
+
+export default function App() {
+  const [snapshot, setSnapshot] = useState<WindowSnapshot | null>(null);
+  const [hudHoverOpen, setHudHoverOpen] = useState(false);
+  const [findBarOpen, setFindBarOpen] = useState(false);
+  const [activeModal, setActiveModal] = useState<ActiveModal>(null);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const hideTimerRef = useRef<number | null>(null);
+  const urlInputRef = useRef<HTMLInputElement>(null);
+
+  const pushToast = useCallback(
+    (type: ToastMessage['type'], title: string, description?: string) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => [...prev.slice(-2), { id, type, title, description }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 3400);
+    },
+    []
+  );
+
+  // Initial snapshot & live Electron IPC subscriptions
+  useEffect(() => {
+    void window.yidai.window.getSnapshot().then(setSnapshot);
+    const unsubState = window.yidai.onStateChange((next) => {
+      setSnapshot(next);
+    });
+    const unsubUI = window.yidai.onUIEvent((ev) => {
+      switch (ev.type) {
+        case 'focus-url':
+          setHudHoverOpen(true);
+          window.setTimeout(() => {
+            urlInputRef.current?.focus();
+            urlInputRef.current?.select();
+          }, 30);
+          break;
+        case 'open-modal':
+          if (ev.modal) setActiveModal(ev.modal);
+          break;
+        case 'close-modal':
+          setActiveModal(null);
+          break;
+        case 'toggle-find':
+          setFindBarOpen((prev) => {
+            const next = !prev;
+            if (!next) void window.yidai.find.stop();
+            return next;
+          });
+          break;
+        case 'toggle-downloads':
+          setSnapshot((cur) => {
+            if (cur) {
+              void window.yidai.settings.update({
+                downloadDockVisible: !cur.settings.downloadDockVisible,
+              });
+            }
+            return cur;
+          });
+          break;
+        case 'toast':
+          if (ev.toast) {
+            pushToast(ev.toast.type, ev.toast.title, ev.toast.description);
+          }
+          break;
+      }
+    });
+
+    return () => {
+      unsubState();
+      unsubUI();
+    };
+  }, [pushToast]);
+
+  const activeTab = snapshot?.tabs.find((t) => t.id === snapshot.activeTabId);
+  const hudVisible = Boolean(
+    hudHoverOpen || snapshot?.settings.hudPinned || activeTab?.isHome
+  );
+  const downloadDockVisible = Boolean(snapshot?.settings.downloadDockVisible);
+  const modalOpen = activeModal !== null;
+
+  // Keep Electron WebContentsView bounds perfectly synchronized with HUD / FindBar / Modals / DownloadDock!
+  useEffect(() => {
+    if (!snapshot) return;
+    void window.yidai.window.setLayout({
+      hudVisible,
+      findBarOpen,
+      modalOpen,
+      downloadDockVisible,
+    });
+  }, [snapshot?.windowId, hudVisible, findBarOpen, modalOpen, downloadDockVisible]);
+
+  const handleHudHoverEnter = () => {
+    if (hideTimerRef.current) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+    setHudHoverOpen(true);
+  };
+
+  const handleHudHoverLeave = () => {
+    if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
+    hideTimerRef.current = window.setTimeout(() => {
+      setHudHoverOpen(false);
+    }, 360);
+  };
+
+  if (!snapshot) {
+    return (
+      <div className="w-full h-full bg-[#07090f] flex items-center justify-center text-slate-300 text-sm">
+        正在啟動 YiDai Browser（揖代虛界）...
+      </div>
+    );
+  }
+
+  const isLight = !snapshot.isNinja && snapshot.settings.theme === 'light';
+
+  const handleUpdateSettings = async (partial: Partial<BrowserSettings>) => {
+    await window.yidai.settings.update(partial);
+  };
+
+  const handleQuickClearHistory = async (includeSiteData = false) => {
+    const res = await window.yidai.history.clearAll(includeSiteData);
+    pushToast(
+      'success',
+      includeSiteData ? '已完成深層清除' : '已一鍵刪除全部瀏覽紀錄',
+      `共清除 ${res.cleared} 筆瀏覽紀錄${includeSiteData ? '與網站快取 / Cookie' : ''}`
+    );
+  };
+
+  return (
+    <div
+      className={`w-full h-full flex flex-col overflow-hidden ${
+        snapshot.isNinja
+          ? 'bg-[#07050c] text-slate-100'
+          : isLight
+            ? 'bg-[#f4f6fc] text-slate-900'
+            : 'bg-[#07090f] text-slate-100'
+      }`}
+    >
+      {/* Top Immersive Auto-Hide HUD */}
+      {!snapshot.isFullScreen && (
+        <TopHud
+          snapshot={snapshot}
+          hudExpanded={hudHoverOpen}
+          isLight={isLight}
+          urlInputRef={urlInputRef}
+          onHoverEnter={handleHudHoverEnter}
+          onHoverLeave={handleHudHoverLeave}
+          onOpenModal={(m) => setActiveModal(m)}
+          onQuickClearHistory={() => void handleQuickClearHistory(false)}
+          onToggleAdBlock={() => {
+            const next = !snapshot.settings.adBlockEnabled;
+            void handleUpdateSettings({ adBlockEnabled: next });
+            pushToast(
+              'info',
+              next ? '廣告過濾已開啟' : '廣告過濾已暫時關閉',
+              next ? '已重新啟用廣告與追蹤器攔截' : '部分廣告可能會重新顯示'
+            );
+          }}
+          onToggleTheme={() => {
+            const next = snapshot.settings.theme === 'dark' ? 'light' : 'dark';
+            void handleUpdateSettings({ theme: next });
+          }}
+          onToggleHudPin={() => {
+            const next = !snapshot.settings.hudPinned;
+            void handleUpdateSettings({ hudPinned: next });
+            pushToast(
+              'info',
+              next ? '已釘選上方控制列' : '已恢復潔淨自動隱藏模式',
+              next ? '網址列將固定顯示於頂部' : '瀏覽網頁時自動收起，滑鼠移至頂部或按 Ctrl+L 即可叫出'
+            );
+          }}
+          onToggleDownloadDock={() =>
+            void handleUpdateSettings({
+              downloadDockVisible: !snapshot.settings.downloadDockVisible,
+            })
+          }
+          onOpenNinja={() => void window.yidai.window.openNinjaWindow()}
+        />
+      )}
+
+      {/* Optional Find-in-Page Bar (Ctrl+F) */}
+      {findBarOpen && !snapshot.isFullScreen && (
+        <FindBar
+          findState={snapshot.findState}
+          isLight={isLight}
+          isNinja={snapshot.isNinja}
+          onQueryChange={(q) => void window.yidai.find.query(q, true, false)}
+          onNext={() => void window.yidai.find.query(snapshot.findState.query, true, true)}
+          onPrev={() => void window.yidai.find.query(snapshot.findState.query, false, true)}
+          onClose={() => {
+            setFindBarOpen(false);
+            void window.yidai.find.stop();
+          }}
+        />
+      )}
+
+      {/* Viewport Area: Shows React HomePage on home tabs, or empty host area where Electron WebContentsView sits */}
+      <div className="flex-1 min-h-0 flex flex-col relative">
+        {activeTab?.isHome ? (
+          <HomePage
+            snapshot={snapshot}
+            isLight={isLight}
+            onNavigate={(input) => {
+              if (activeTab) void window.yidai.tabs.navigate(activeTab.id, input);
+            }}
+            onOpenNinja={() => void window.yidai.window.openNinjaWindow()}
+            onQuickClearHistory={() => void handleQuickClearHistory(false)}
+            onChangeSearchEngine={(engine: SearchEngine) =>
+              void handleUpdateSettings({ searchEngine: engine })
+            }
+            onChangeImageSearchEngine={(engine: ImageSearchEngine) =>
+              void handleUpdateSettings({ imageSearchEngine: engine })
+            }
+          />
+        ) : (
+          <div className="flex-1 flex items-center justify-center text-xs opacity-40">
+            {modalOpen ? '已暫時隱藏網頁以顯示操作視窗' : ''}
+          </div>
+        )}
+      </div>
+
+      {/* Persistent Draggable Bottom Download Dock */}
+      {downloadDockVisible && !snapshot.isFullScreen && (
+        <DownloadDock
+          downloads={snapshot.downloads}
+          isLight={isLight}
+          isNinja={snapshot.isNinja}
+          latestToast={toasts[toasts.length - 1] || null}
+          onHide={() => void handleUpdateSettings({ downloadDockVisible: false })}
+        />
+      )}
+
+      {/* Modals */}
+      {activeModal === 'accounts' && (
+        <AccountModal
+          activeAccount={snapshot.activeAccount}
+          accounts={snapshot.accounts}
+          isLight={isLight}
+          onClose={() => setActiveModal(null)}
+          onToast={(type, title, desc) => pushToast(type, title, desc)}
+        />
+      )}
+
+      {(activeModal === 'history' || activeModal === 'bookmarks') && (
+        <HistoryBookmarksModal
+          mode={activeModal}
+          isLight={isLight}
+          onClose={() => setActiveModal(null)}
+          onOpenUrl={(url) => {
+            if (activeTab) void window.yidai.tabs.navigate(activeTab.id, url);
+            else void window.yidai.tabs.create(url, true);
+          }}
+          onClearHistory={handleQuickClearHistory}
+        />
+      )}
+
+      {(activeModal === 'settings' || activeModal === 'about') && (
+        <SettingsAboutModal
+          initialTab={activeModal === 'about' ? 'about' : 'general'}
+          settings={snapshot.settings}
+          isLight={isLight}
+          onUpdateSettings={handleUpdateSettings}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {/* Floating Toasts */}
+      {toasts.length > 0 && (
+        <div className="fixed bottom-14 right-4 z-[60] flex flex-col gap-2 pointer-events-none">
+          {toasts.map((t) => (
+            <div
+              key={t.id}
+              className={`px-4 py-2.5 rounded-2xl border backdrop-blur-xl shadow-2xl max-w-[340px] ${
+                t.type === 'success'
+                  ? 'bg-emerald-950/90 border-emerald-400/40 text-emerald-100'
+                  : t.type === 'error'
+                    ? 'bg-rose-950/90 border-rose-400/40 text-rose-100'
+                    : 'bg-slate-900/90 border-sky-400/40 text-slate-100'
+              }`}
+            >
+              <div className="text-xs font-bold">{t.title}</div>
+              {t.description && <div className="text-[11px] opacity-80 mt-0.5">{t.description}</div>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
