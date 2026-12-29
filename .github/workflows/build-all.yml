@@ -1,0 +1,93 @@
+name: Build YiDai Browser (Windows EXE + iOS IPA)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    name: Build iPhone IPA (Unsigned)
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned YiDaiBrowser.app
+        run: |
+          xcodebuild \
+            -project YiDaiBrowser.xcodeproj \
+            -scheme YiDaiBrowser \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package Unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/YiDaiBrowser.app Payload/
+          zip -qry YiDaiBrowser-iOS-Unsigned.ipa Payload
+          ls -lh YiDaiBrowser-iOS-Unsigned.ipa
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: YiDaiBrowser-iOS-Unsigned-IPA
+          path: ios/YiDaiBrowser-iOS-Unsigned.ipa
+
+      - name: Attach IPA to Release v1.0.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload v1.0.0 YiDaiBrowser-iOS-Unsigned.ipa --clobber
+
+  build-windows:
+    name: Build Windows EXE (Setup + Portable)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Windows Setup & Portable EXE
+        run: npm run dist:win
+
+      - name: Upload Windows EXE Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: YiDaiBrowser-Windows-EXE
+          path: |
+            windows/release/YiDai-Browser-1.0.0-x64-Setup.exe
+            windows/release/YiDai-Browser-1.0.0-x64-Portable.exe
+
+      - name: Attach Windows EXE to Release v1.0.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload v1.0.0 release/YiDai-Browser-1.0.0-x64-Setup.exe release/YiDai-Browser-1.0.0-x64-Portable.exe --clobber
