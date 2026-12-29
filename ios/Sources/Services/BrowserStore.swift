@@ -48,13 +48,13 @@ final class BrowserStore {
         try? fm.createDirectory(at: downloadsDir, withIntermediateDirectories: true)
 
         self.accountsState = Self.readJSON(accountsFile, fallback: AccountsPayload())
+        self.oauthConfig = Self.readJSON(oauthFile, fallback: OAuthConfig())
         if !accountsState.accounts.contains(where: { $0.id == UserAccount.guestID }) {
             accountsState.accounts.insert(UserAccount.makeGuest(), at: 0)
         }
         if !accountsState.accounts.contains(where: { $0.id == accountsState.activeAccountID }) {
             accountsState.activeAccountID = UserAccount.guestID
         }
-        self.oauthConfig = Self.readJSON(oauthFile, fallback: OAuthConfig())
     }
 
     var downloadsDirectoryURL: URL { downloadsDir }

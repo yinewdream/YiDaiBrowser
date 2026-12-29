@@ -51,12 +51,6 @@ jobs:
           name: YiDaiBrowser-iOS-Unsigned-IPA
           path: ios/YiDaiBrowser-iOS-Unsigned.ipa
 
-      - name: Attach IPA to Release v1.0.0
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release upload v1.0.0 YiDaiBrowser-iOS-Unsigned.ipa --clobber
-
   build-windows:
     name: Build Windows EXE (Setup + Portable)
     runs-on: windows-latest
@@ -86,8 +80,33 @@ jobs:
             windows/release/YiDai-Browser-1.0.0-x64-Setup.exe
             windows/release/YiDai-Browser-1.0.0-x64-Portable.exe
 
-      - name: Attach Windows EXE to Release v1.0.0
+  publish-release:
+    name: Publish GitHub Release v1.0.0
+    needs: [ build-ios, build-windows ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create or update Release v1.0.0 with EXE and IPA
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload v1.0.0 release/YiDai-Browser-1.0.0-x64-Setup.exe release/YiDai-Browser-1.0.0-x64-Portable.exe --clobber
+          ls -lhR artifacts
+          if gh release view v1.0.0 -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload v1.0.0 \
+              artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.0.0-x64-Setup.exe \
+              artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.0.0-x64-Portable.exe \
+              artifacts/YiDaiBrowser-iOS-Unsigned-IPA/YiDaiBrowser-iOS-Unsigned.ipa \
+              -R "${{ github.repository }}" --clobber
+          else
+            gh release create v1.0.0 \
+              artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.0.0-x64-Setup.exe \
+              artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.0.0-x64-Portable.exe \
+              artifacts/YiDaiBrowser-iOS-Unsigned-IPA/YiDaiBrowser-iOS-Unsigned.ipa \
+              -R "${{ github.repository }}" \
+              --title "YiDai Browser 揖代虛界 v1.0.0" \
+              --notes "由小揖資訊服務打造的 YiDai Browser（揖代虛界）v1.0.0 正式編譯版：\n- YiDai-Browser-1.0.0-x64-Setup.exe（Windows 安裝版）\n- YiDai-Browser-1.0.0-x64-Portable.exe（Windows 免安裝單檔版）\n- YiDaiBrowser-iOS-Unsigned.ipa（iPhone 外部側載版，可用 Sideloadly / AltStore / SideStore / TrollStore 安裝）"
+          fi
