@@ -217,7 +217,8 @@ export const TopHud: React.FC<TopHudProps> = ({
                 }}
                 className={`app-no-drag group flex items-center gap-1.5 h-[28px] px-2.5 rounded-lg border text-xs cursor-pointer transition-all shrink-0 ${
                   tab.isPinned ? 'max-w-[96px]' : 'min-w-[100px] max-w-[195px]'
-                } ${isActive ? tabActive : tabInactive}`}
+                } ${isActive ? tabActive : tabInactive} ${tab.isHibernated ? 'opacity-60 border-dashed' : ''}`}
+                title={tab.isHibernated ? `${tab.title}（已休眠省記憶體，點擊立即恢復）` : tab.title}
               >
                 {tab.isLoading ? (
                   <RotateCw className="w-3.5 h-3.5 animate-spin text-sky-400 shrink-0" />

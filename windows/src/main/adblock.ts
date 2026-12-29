@@ -1,12 +1,6 @@
 import { Session } from 'electron';
 
-/**
- * Built-in fast ad & tracker domain blocklist.
- * Focused on major ad networks, popunders, and analytics trackers
- * while avoiding breaking first-party logins (Google/Discord/GitHub) or media playback.
- */
 const BUILTIN_BLOCKED_DOMAINS: string[] = [
-  // Google / DoubleClick Ads
   'doubleclick.net',
   'googlesyndication.com',
   'googleadservices.com',
@@ -17,7 +11,6 @@ const BUILTIN_BLOCKED_DOMAINS: string[] = [
   'fundingchoicesmessages.google.com',
   'google-analytics.com',
   'ssl.google-analytics.com',
-  // Programmatic Ad Networks
   'adnxs.com',
   'adsrvr.org',
   'advertising.com',
@@ -71,7 +64,6 @@ const BUILTIN_BLOCKED_DOMAINS: string[] = [
   'undertone.com',
   'yieldmo.com',
   'zedo.com',
-  // Taiwan / Asia common ad & native ad networks
   'dable.io',
   'tenmax.io',
   'popin.cc',
@@ -87,7 +79,6 @@ const BUILTIN_BLOCKED_DOMAINS: string[] = [
   'nend.net',
   'im-apps.net',
   'ladsp.com',
-  // Analytics / Telemetry / Trackers
   'scorecardresearch.com',
   'quantserve.com',
   'hotjar.com',
@@ -123,16 +114,8 @@ const BUILTIN_BLOCKED_DOMAINS: string[] = [
   'an.facebook.com',
 ];
 
-const URL_AD_PATTERNS: RegExp[] = [
-  /\/pagead\/(js|ads|aclk|conversion)/i,
-  /\/ads\/(banner|popup|popunder|track|pixel)/i,
-  /\/adserver\//i,
-  /\/doubleclick\//i,
-  /[?&](ad_type|ad_slot|adunit|utm_campaign_ad)=/i,
-  /\/prebid(\.min)?\.js/i,
-  /\/gpt\.js(\?|$)/i,
-  /\/popunder\.js/i,
-];
+const URL_AD_PATTERN =
+  /\/pagead\/(?:js|ads|aclk|conversion)|\/ads\/(?:banner|popup|popunder|track|pixel)|\/adserver\/|\/doubleclick\/|[?&](?:ad_type|ad_slot|adunit|utm_campaign_ad)=|\/prebid(?:\.min)?\.js|\/gpt\.js(?:\?|$)|\/popunder\.js/i;
 
 const NEVER_BLOCK_HOSTS = new Set([
   '127.0.0.1',
@@ -144,9 +127,15 @@ const NEVER_BLOCK_HOSTS = new Set([
   'cdn.discordapp.com',
 ]);
 
+const MAX_HOST_CACHE = 1024;
+
+/**
+ * Low-memory zero-array-allocation AdBlocker with bounded O(1) hostname decision cache.
+ */
 export class AdBlocker {
   private enabled = true;
   private blockedDomains: Set<string>;
+  private hostDecisionCache = new Map<string, boolean>();
   private attachedSessions = new WeakSet<Session>();
 
   constructor(initialEnabled = true, customDomains: string[] = []) {
@@ -165,6 +154,7 @@ export class AdBlocker {
 
   setCustomDomains(domains: string[]): void {
     this.blockedDomains = new Set<string>(BUILTIN_BLOCKED_DOMAINS);
+    this.hostDecisionCache.clear();
     for (const raw of domains) {
       const cleaned = raw
         .trim()
@@ -178,42 +168,71 @@ export class AdBlocker {
     }
   }
 
+  private isBlockedHost(host: string): boolean {
+    const cached = this.hostDecisionCache.get(host);
+    if (cached !== undefined) return cached;
+
+    let blocked = false;
+    if (!NEVER_BLOCK_HOSTS.has(host)) {
+      let start = 0;
+      while (true) {
+        const candidate = start === 0 ? host : host.slice(start);
+        if (this.blockedDomains.has(candidate)) {
+          blocked = true;
+          break;
+        }
+        const dot = host.indexOf('.', start);
+        if (dot === -1) break;
+        start = dot + 1;
+      }
+    }
+
+    if (this.hostDecisionCache.size >= MAX_HOST_CACHE) {
+      // Evict oldest entry (bounded O(1) memory)
+      const firstKey = this.hostDecisionCache.keys().next().value;
+      if (firstKey !== undefined) this.hostDecisionCache.delete(firstKey);
+    }
+    this.hostDecisionCache.set(host, blocked);
+    return blocked;
+  }
+
   shouldBlock(urlString: string, resourceType?: string): boolean {
-    if (!this.enabled) return false;
-    // Never block top-level user navigations so links can still open intentionally
-    if (resourceType === 'mainFrame') return false;
+    if (!this.enabled || resourceType === 'mainFrame') return false;
 
-    let parsed: URL;
-    try {
-      parsed = new URL(urlString);
-    } catch {
-      return false;
+    // Fast protocol check without constructing a URL object
+    const isHttp = urlString.startsWith('http://');
+    const isHttps = !isHttp && urlString.startsWith('https://');
+    if (!isHttp && !isHttps) return false;
+
+    const hostStart = isHttps ? 8 : 7;
+    let hostEnd = urlString.indexOf('/', hostStart);
+    const queryIdx = urlString.indexOf('?', hostStart);
+    if (hostEnd === -1 || (queryIdx !== -1 && queryIdx < hostEnd)) {
+      hostEnd = queryIdx;
     }
+    const rawAuthorityEnd = hostEnd === -1 ? urlString.length : hostEnd;
+    const colonIdx = urlString.indexOf(':', hostStart);
+    const finalHostEnd =
+      colonIdx !== -1 && colonIdx < rawAuthorityEnd ? colonIdx : rawAuthorityEnd;
+    if (finalHostEnd <= hostStart) return false;
 
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return false;
-    }
-
-    const host = parsed.hostname.toLowerCase();
+    const host = urlString.slice(hostStart, finalHostEnd).toLowerCase();
     if (NEVER_BLOCK_HOSTS.has(host)) return false;
+    if (this.isBlockedHost(host)) return true;
 
-    // Fast O(k) domain suffix lookup (e.g. a.b.doubleclick.net -> doubleclick.net)
-    const parts = host.split('.');
-    for (let i = 0; i < parts.length - 1; i++) {
-      const candidate = parts.slice(i).join('.');
-      if (this.blockedDomains.has(candidate)) {
-        return true;
+    // Fast zero-allocation hint scan before running RegExp on path/query
+    if (hostEnd !== -1) {
+      const hasHint =
+        urlString.indexOf('ad', hostEnd) !== -1 ||
+        urlString.indexOf('AD', hostEnd) !== -1 ||
+        urlString.indexOf('gpt.js', hostEnd) !== -1 ||
+        urlString.indexOf('prebid', hostEnd) !== -1 ||
+        urlString.indexOf('popunder', hostEnd) !== -1 ||
+        urlString.indexOf('doubleclick', hostEnd) !== -1;
+      if (hasHint) {
+        return URL_AD_PATTERN.test(urlString);
       }
     }
-
-    // URL path/query heuristic for known ad scripts
-    const pathAndQuery = `${parsed.pathname}${parsed.search}`;
-    for (const pattern of URL_AD_PATTERNS) {
-      if (pattern.test(pathAndQuery)) {
-        return true;
-      }
-    }
-
     return false;
   }
 

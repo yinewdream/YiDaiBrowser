@@ -22,6 +22,12 @@ interface DownloadDockProps {
   isLight: boolean;
   isNinja: boolean;
   latestToast?: ToastMessage | null;
+  memoryStats?: {
+    totalMB: number;
+    liveViews: number;
+    hibernatedTabs: number;
+  };
+  onReclaimMemory?: () => void;
   onHide: () => void;
 }
 
@@ -54,11 +60,13 @@ function getFileIcon(filename: string, mime: string) {
   return <File className="w-3.5 h-3.5 text-slate-400 shrink-0" />;
 }
 
-export const DownloadDock: React.FC<DownloadDockProps> = ({
+export const DownloadDock: React.FC<DownloadDockProps> = React.memo(({
   downloads,
   isLight,
   isNinja,
   latestToast,
+  memoryStats,
+  onReclaimMemory,
   onHide,
 }) => {
   const dockBg = isNinja
@@ -248,11 +256,11 @@ export const DownloadDock: React.FC<DownloadDockProps> = ({
         )}
       </div>
 
-      {/* Right controls + inline toast pill (visible even over WebContentsView) */}
+      {/* Right controls + live RAM indicator + inline toast */}
       <div className="flex items-center gap-1.5 shrink-0">
         {latestToast && (
           <div
-            className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold max-w-[260px] truncate ${
+            className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold max-w-[240px] truncate ${
               latestToast.type === 'success'
                 ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-400'
                 : latestToast.type === 'error'
@@ -263,6 +271,19 @@ export const DownloadDock: React.FC<DownloadDockProps> = ({
           >
             {latestToast.title}
           </div>
+        )}
+        {memoryStats && onReclaimMemory && (
+          <button
+            onClick={onReclaimMemory}
+            className={`px-2 py-1 rounded-lg text-[11px] font-mono font-semibold border transition ${
+              isLight
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300 hover:bg-emerald-500/20'
+            }`}
+            title={`目前記憶體約 ${memoryStats.totalMB} MB（活躍視圖 ${memoryStats.liveViews}・已休眠分頁 ${memoryStats.hibernatedTabs}）點擊立即釋放閒置分頁記憶體`}
+          >
+            RAM {memoryStats.totalMB}M{memoryStats.hibernatedTabs > 0 ? ` · 💤${memoryStats.hibernatedTabs}` : ''}
+          </button>
         )}
         {hasCompleted && (
           <button
@@ -284,4 +305,4 @@ export const DownloadDock: React.FC<DownloadDockProps> = ({
       </div>
     </footer>
   );
-};
+});

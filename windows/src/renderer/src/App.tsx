@@ -275,6 +275,15 @@ export default function App() {
           isLight={isLight}
           isNinja={snapshot.isNinja}
           latestToast={toasts[toasts.length - 1] || null}
+          memoryStats={snapshot.memoryStats}
+          onReclaimMemory={async () => {
+            const res = await window.yidai.memory.reclaim();
+            pushToast(
+              'success',
+              `已釋放記憶體（目前約 ${res.totalMB} MB）`,
+              res.hibernated > 0 ? `已休眠 ${res.hibernated} 個閒置背景分頁` : '已清理編譯快取與 V8 記憶體'
+            );
+          }}
           onHide={() => void handleUpdateSettings({ downloadDockVisible: false })}
         />
       )}

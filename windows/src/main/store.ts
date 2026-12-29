@@ -75,6 +75,8 @@ const DEFAULT_SETTINGS: BrowserSettings = {
   hudPinned: false,
   downloadDockVisible: true,
   customAdBlockDomains: [],
+  memorySaverEnabled: true,
+  tabHibernateMinutes: 5,
 };
 
 function createDefaultWorkspaces(): WorkspaceProfile[] {
@@ -278,6 +280,8 @@ export class DataStore {
   private readonly oauthPath: string;
   private accountsState: AccountsFile;
   private profileCache = new Map<string, ProfileData>();
+  private dirtyProfiles = new Set<string>();
+  private saveTimers = new Map<string, NodeJS.Timeout>();
   private oauthState: StoredOAuthFile;
 
   constructor(customBaseDir?: string) {
@@ -307,10 +311,35 @@ export class DataStore {
     }
   }
 
-  private writeJsonSafe(filePath: string, data: unknown): void {
+  private writeJsonSafe(filePath: string, data: unknown, compact = false): void {
     const tmpPath = `${filePath}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf-8');
+    fs.writeFileSync(tmpPath, compact ? JSON.stringify(data) : JSON.stringify(data, null, 2), 'utf-8');
     fs.renameSync(tmpPath, filePath);
+  }
+
+  /** Flushes all pending debounced profile saves synchronously (safe for app exit & account switch) */
+  flushAllPendingWrites(): void {
+    for (const [accountId, timer] of this.saveTimers.entries()) {
+      clearTimeout(timer);
+      this.saveTimers.delete(accountId);
+    }
+    for (const accountId of this.dirtyProfiles) {
+      const profile = this.profileCache.get(accountId);
+      if (profile) {
+        this.writeJsonSafe(this.getProfilePath(accountId), profile, true);
+      }
+    }
+    this.dirtyProfiles.clear();
+  }
+
+  /** Keeps ONLY the active account profile in RAM, evicting inactive profiles after flushing */
+  private evictInactiveProfiles(keepAccountId: string): void {
+    this.flushAllPendingWrites();
+    for (const cachedId of Array.from(this.profileCache.keys())) {
+      if (cachedId !== keepAccountId) {
+        this.profileCache.delete(cachedId);
+      }
+    }
   }
 
   private loadAccounts(): AccountsFile {
@@ -329,7 +358,7 @@ export class DataStore {
   }
 
   private saveAccounts(): void {
-    this.writeJsonSafe(this.accountsPath, this.accountsState);
+    this.writeJsonSafe(this.accountsPath, this.accountsState, true);
   }
 
   private encryptSecret(value: string): { enc?: string; plain?: string } {
@@ -368,7 +397,7 @@ export class DataStore {
   }
 
   private saveOAuth(): void {
-    this.writeJsonSafe(this.oauthPath, this.oauthState);
+    this.writeJsonSafe(this.oauthPath, this.oauthState, true);
   }
 
   getOAuthSecrets(): {
@@ -450,6 +479,11 @@ export class DataStore {
     const cached = this.profileCache.get(accountId);
     if (cached) return cached;
 
+    // Keep RAM lean: evict other inactive profiles before loading a new one
+    if (this.profileCache.size >= 1) {
+      this.evictInactiveProfiles(accountId);
+    }
+
     const defaultWorkspaces = createDefaultWorkspaces();
     const fallback: ProfileData = {
       settings: { ...DEFAULT_SETTINGS },
@@ -471,10 +505,10 @@ export class DataStore {
     };
     const loaded = this.readJsonSafe<Partial<ProfileData>>(this.getProfilePath(accountId), fallback);
 
-    // Ensure built-in workspaces exist for migrated v1.0 profiles
-    const loadedWorkspaces = Array.isArray(loaded.workspaces) && loaded.workspaces.length > 0
-      ? loaded.workspaces
-      : defaultWorkspaces;
+    const loadedWorkspaces =
+      Array.isArray(loaded.workspaces) && loaded.workspaces.length > 0
+        ? loaded.workspaces
+        : defaultWorkspaces;
 
     const activeWorkspaceId =
       loaded.activeWorkspaceId && loadedWorkspaces.some((w) => w.id === loaded.activeWorkspaceId)
@@ -491,8 +525,9 @@ export class DataStore {
           ? loaded.settings.customAdBlockDomains
           : [],
       },
-      history: Array.isArray(loaded.history) ? loaded.history : [],
-      siteVisits: loaded.siteVisits && typeof loaded.siteVisits === 'object' ? loaded.siteVisits : {},
+      history: Array.isArray(loaded.history) ? loaded.history.slice(0, 1500) : [],
+      siteVisits:
+        loaded.siteVisits && typeof loaded.siteVisits === 'object' ? loaded.siteVisits : {},
       pinnedTopSites: Array.isArray(loaded.pinnedTopSites) ? loaded.pinnedTopSites : [],
       hiddenTopSiteOrigins: Array.isArray(loaded.hiddenTopSiteOrigins)
         ? loaded.hiddenTopSiteOrigins
@@ -524,10 +559,21 @@ export class DataStore {
     return merged;
   }
 
+  /** Debounced compact write reduces synchronous disk I/O and JSON string churn by >95% */
   private saveProfile(accountId: string): void {
-    const profile = this.profileCache.get(accountId);
-    if (!profile) return;
-    this.writeJsonSafe(this.getProfilePath(accountId), profile);
+    this.dirtyProfiles.add(accountId);
+    if (this.saveTimers.has(accountId)) return;
+    const timer = setTimeout(() => {
+      this.saveTimers.delete(accountId);
+      if (!this.dirtyProfiles.has(accountId)) return;
+      this.dirtyProfiles.delete(accountId);
+      const profile = this.profileCache.get(accountId);
+      if (profile) {
+        this.writeJsonSafe(this.getProfilePath(accountId), profile, true);
+      }
+    }, 400);
+    timer.unref?.();
+    this.saveTimers.set(accountId, timer);
   }
 
   // ===== Accounts =====

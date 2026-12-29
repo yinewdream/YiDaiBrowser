@@ -100,6 +100,9 @@ const yidaiApi: YidaiAPI = {
   settings: {
     update: (partial: Partial<BrowserSettings>) => ipcRenderer.invoke('settings:update', partial),
   },
+  memory: {
+    reclaim: () => ipcRenderer.invoke('memory:reclaim'),
+  },
   accounts: {
     list: () => ipcRenderer.invoke('accounts:list'),
     registerLocal: (payload) => ipcRenderer.invoke('accounts:register-local', payload),

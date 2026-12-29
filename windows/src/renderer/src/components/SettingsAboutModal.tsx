@@ -176,6 +176,42 @@ export const SettingsAboutModal: React.FC<SettingsAboutModalProps> = ({
                     className="w-4 h-4 accent-sky-500"
                   />
                 </label>
+
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <div>
+                    <div className="font-semibold">智慧記憶體節省（自動休眠閒置背景分頁）</div>
+                    <div className="opacity-60">不影響釘選分頁與播放音樂的分頁，點擊休眠分頁立即恢復原網頁</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.memorySaverEnabled !== false}
+                    onChange={(e) =>
+                      void onUpdateSettings({ memorySaverEnabled: e.target.checked })
+                    }
+                    className="w-4 h-4 accent-emerald-500"
+                  />
+                </label>
+
+                {settings.memorySaverEnabled !== false && (
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="opacity-75">閒置多久後自動休眠背景分頁</span>
+                    <select
+                      value={settings.tabHibernateMinutes ?? 5}
+                      onChange={(e) =>
+                        void onUpdateSettings({ tabHibernateMinutes: Number(e.target.value) })
+                      }
+                      className={`h-8 px-2.5 rounded-xl border outline-none ${
+                        isLight ? 'bg-white border-slate-300' : 'bg-slate-900 border-white/15'
+                      }`}
+                    >
+                      <option value={1}>1 分鐘（極致省記憶體）</option>
+                      <option value={3}>3 分鐘</option>
+                      <option value={5}>5 分鐘（推薦）</option>
+                      <option value={10}>10 分鐘</option>
+                      <option value={30}>30 分鐘</option>
+                    </select>
+                  </div>
+                )}
               </div>
 
               {/* Search & AdBlock */}
@@ -298,8 +334,8 @@ export const SettingsAboutModal: React.FC<SettingsAboutModalProps> = ({
                 <h3 className="text-2xl font-extrabold">YiDai Browser</h3>
                 <div className="text-base font-bold opacity-75">揖代虛界</div>
               </div>
-              <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-sky-500/15 text-sky-400 border border-sky-400/30 font-semibold">
-                版本 v1.1.0 ・ Chromium 核心
+              <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-400/30 font-semibold">
+                版本 v1.1.0-lowmem（低記憶體優化實驗版）・ Chromium 核心
               </div>
               <p className="max-w-md opacity-75 leading-relaxed">
                 由 <strong>小揖資訊服務</strong> 打造的次世代 Windows 桌面瀏覽器。主打沉浸式無干擾介面、忍者模式無痕隔離、內建廣告過濾、一鍵清除瀏覽紀錄、智慧常用首頁與以圖搜圖，以及常駐可拖拉下載列。

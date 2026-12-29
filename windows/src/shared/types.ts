@@ -129,6 +129,8 @@ export interface BrowserSettings {
   hudPinned: boolean;
   downloadDockVisible: boolean;
   customAdBlockDomains: string[];
+  memorySaverEnabled?: boolean;
+  tabHibernateMinutes?: number;
 }
 
 export interface TabInfo {
@@ -143,6 +145,7 @@ export interface TabInfo {
   isHome: boolean;
   isMuted: boolean;
   isPinned: boolean;
+  isHibernated?: boolean;
   blockedAds: number;
   zoomFactor: number;
 }
@@ -216,6 +219,11 @@ export interface WindowSnapshot {
   homeCustomization: HomeCustomization;
   discordRpcConfig: DiscordRpcConfig;
   discordRpcStatus: DiscordRpcStatus;
+  memoryStats?: {
+    totalMB: number;
+    liveViews: number;
+    hibernatedTabs: number;
+  };
 }
 
 export interface ToastMessage {
@@ -338,6 +346,9 @@ export interface YidaiAPI {
   };
   settings: {
     update: (partial: Partial<BrowserSettings>) => Promise<BrowserSettings>;
+  };
+  memory: {
+    reclaim: () => Promise<{ hibernated: number; totalMB: number }>;
   };
   accounts: {
     list: () => Promise<{ activeAccount: UserAccount; accounts: UserAccount[] }>;

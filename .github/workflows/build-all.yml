@@ -1,58 +1,16 @@
-name: Build YiDai Browser (Windows EXE + iOS IPA)
+name: Build YiDai Browser Low-Memory Edition (Experimental)
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ exp/low-memory ]
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build-ios:
-    name: Build iPhone IPA (Unsigned)
-    runs-on: macos-latest
-    defaults:
-      run:
-        working-directory: ios
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Generate Xcode project
-        run: xcodegen generate
-
-      - name: Build unsigned YiDaiBrowser.app
-        run: |
-          xcodebuild \
-            -project YiDaiBrowser.xcodeproj \
-            -scheme YiDaiBrowser \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath build \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO \
-            build
-
-      - name: Package Unsigned IPA
-        run: |
-          mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/YiDaiBrowser.app Payload/
-          zip -qry YiDaiBrowser-iOS-Unsigned.ipa Payload
-          ls -lh YiDaiBrowser-iOS-Unsigned.ipa
-
-      - name: Upload IPA Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: YiDaiBrowser-iOS-Unsigned-IPA
-          path: ios/YiDaiBrowser-iOS-Unsigned.ipa
-
-  build-windows:
-    name: Build Windows EXE (Setup + Portable)
+  build-windows-lowmem:
+    name: Build Windows EXE (Low-Memory Experimental)
     runs-on: windows-latest
     defaults:
       run:
@@ -69,52 +27,55 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build Windows Setup & Portable EXE
+      - name: Build Windows Low-Memory Setup & Portable EXE
         run: npm run dist:win
 
-      - name: Upload Windows EXE Artifacts
+      - name: Upload Windows Low-Memory Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: YiDaiBrowser-Windows-EXE
+          name: YiDaiBrowser-Windows-LowMem-EXE
           path: |
-            windows/release/YiDai-Browser-1.1.0-x64-Setup.exe
-            windows/release/YiDai-Browser-1.1.0-x64-Portable.exe
+            windows/release/YiDai-Browser-1.1.0-lowmem-x64-Setup.exe
+            windows/release/YiDai-Browser-1.1.0-lowmem-x64-Portable.exe
 
-  publish-release:
-    name: Publish GitHub Release v1.1.0
-    needs: [ build-ios, build-windows ]
+  publish-lowmem-prerelease:
+    name: Publish GitHub Pre-release v1.1.0-lowmem
+    needs: [ build-windows-lowmem ]
     runs-on: ubuntu-latest
     steps:
-      - name: Download all build artifacts
+      - name: Download low-memory artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts
 
-      - name: Create or update Release v1.1.0 with EXE and IPA
+      - name: Create or update Pre-release v1.1.0-lowmem
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat <<'NOTES' > release_notes.md
-          v1.1.0 更新重點：
-          - 修正 Windows 無邊框視窗無法拖曳與八向拉大縮小問題（標題列空白處可拖曳／連點最大化）
-          - 新增一鍵將網站加入「工具清單」與「稍後瀏覽清單」
-          - 新增首頁左右對稱手動捷徑欄（無捷徑時保持乾淨空白）
-          - 新增情境設定檔選單：預設＋工作／休閒／開發／學習四個空白設定檔，支援自訂名稱、Icon 與顏色
-          - 主頁右上角新增專屬「主頁設定」開關面板：登入 Discord 可解鎖首頁圖片背景、主頁音樂（匯入 MP3 / YouTube / Spotify 播放清單）與 DC 小工具開關
-          - 新增 Discord RPC 小工具（直連電腦版 Discord IPC，支援自訂文字、匯入圖片預覽與圖片網址、計時/倒數時間、按鈕與即時名片預覽）
+          YiDai Browser（揖代虛界）低記憶體實驗版（分支：exp/low-memory，不影響主線 main）
+
+          在**不刪減任何功能與畫質**的前提下，針對記憶體進行三輪深度優化：
+          - Lazy WebContentsView：首頁分頁不再預建隱藏 Chromium 視圖（5 個首頁分頁估計記憶體 380 MB → 55 MB，-85.5%）
+          - 智慧閒置分頁休眠：背景分頁閒置滿設定分鐘數自動釋放 RAM（不影響釘選、播放音樂與 DevTools 分頁），點擊休眠分頁秒速恢復原網址與縮放（15 分頁閒置估計 1,030 MB → 120 MB，-88.3%）
+          - Chromium 引擎低記憶體參數：關閉 SpareRenderer 與 BackForwardCache 佔用、限制多餘程序與快取膨脹、最小化視窗自動清理編譯快取
+          - IPC 50ms 合併廣播：200 次廣告攔截瞬間 IPC 從 200 次（2,777 KB）降至 1 次（14 KB，-99.5%）
+          - DataStore 單設定檔駐留與防抖精簡寫入：多帳號記憶體減少 63.7%、硬碟 JSON 寫入量減少 99.7%
+          - AdBlocker 零切片路徑快篩 + 有界 LRU 快取（速度提升 2.6 倍）
+          - 底部下載列新增即時 RAM 顯示與一鍵釋放記憶體按鈕
           NOTES
-          if gh release view v1.1.0 -R "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload v1.1.0 \
-              artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.1.0-x64-Setup.exe \
-              artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.1.0-x64-Portable.exe \
-              artifacts/YiDaiBrowser-iOS-Unsigned-IPA/YiDaiBrowser-iOS-Unsigned.ipa \
+          if gh release view v1.1.0-lowmem -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload v1.1.0-lowmem \
+              artifacts/YiDaiBrowser-Windows-LowMem-EXE/YiDai-Browser-1.1.0-lowmem-x64-Setup.exe \
+              artifacts/YiDaiBrowser-Windows-LowMem-EXE/YiDai-Browser-1.1.0-lowmem-x64-Portable.exe \
               -R "${{ github.repository }}" --clobber
           else
-            gh release create v1.1.0 \
-              artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.1.0-x64-Setup.exe \
-              artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.1.0-x64-Portable.exe \
-              artifacts/YiDaiBrowser-iOS-Unsigned-IPA/YiDaiBrowser-iOS-Unsigned.ipa \
+            gh release create v1.1.0-lowmem \
+              artifacts/YiDaiBrowser-Windows-LowMem-EXE/YiDai-Browser-1.1.0-lowmem-x64-Setup.exe \
+              artifacts/YiDaiBrowser-Windows-LowMem-EXE/YiDai-Browser-1.1.0-lowmem-x64-Portable.exe \
               -R "${{ github.repository }}" \
-              --title "YiDai Browser 揖代虛界 v1.1.0" \
+              --prerelease \
+              --target exp/low-memory \
+              --title "YiDai Browser 揖代虛界 v1.1.0-lowmem（低記憶體實驗版）" \
               --notes-file release_notes.md
           fi

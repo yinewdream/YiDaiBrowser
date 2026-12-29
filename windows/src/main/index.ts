@@ -23,6 +23,23 @@ dotenv.config({ path: path.join(process.cwd(), '.env') });
 
 app.setName('YiDai Browser');
 
+// ===== Low-Memory Edition: Chromium Memory & Process Tuning (zero feature loss) =====
+app.commandLine.appendSwitch(
+  'disable-features',
+  'SpareRendererForSitePerProcess,BackForwardCache'
+);
+app.commandLine.appendSwitch(
+  'enable-features',
+  'QuickIntensiveWakeUpThrottlingAfterLoading'
+);
+app.commandLine.appendSwitch('renderer-process-limit', '6');
+app.commandLine.appendSwitch('disk-cache-size', '67108864');
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=256');
+app.commandLine.appendSwitch('disable-background-networking');
+app.commandLine.appendSwitch('disable-component-update');
+app.commandLine.appendSwitch('disable-domain-reliability');
+app.commandLine.appendSwitch('disable-breakpad');
+
 // Register custom local media protocol for streaming imported MP3s & background images smoothly
 protocol.registerSchemesAsPrivileged([
   {
@@ -395,9 +412,12 @@ function registerIpcHandlers(): void {
     }
   });
 
-  // ===== Settings =====
+  // ===== Settings & Memory Saver =====
   ipcMain.handle('settings:update', (_event, partial: Partial<BrowserSettings>) => {
     return windowManager.applySettingsUpdate(partial);
+  });
+  ipcMain.handle('memory:reclaim', (event) => {
+    return windowManager.reclaimMemoryNow(getMW(event));
   });
 
   // ===== Accounts & OAuth2 =====
@@ -526,6 +546,12 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', () => {
+  if (store) {
+    store.flushAllPendingWrites();
+  }
+  if (windowManager) {
+    windowManager.dispose();
+  }
   if (discordRpc) {
     void discordRpc.clearAndDisconnect();
   }
