@@ -77,11 +77,11 @@ jobs:
         with:
           name: YiDaiBrowser-Windows-EXE
           path: |
-            windows/release/YiDai-Browser-1.2.0-x64-Setup.exe
-            windows/release/YiDai-Browser-1.2.0-x64-Portable.exe
+            windows/release/YiDai-Browser-1.2.1-x64-Setup.exe
+            windows/release/YiDai-Browser-1.2.1-x64-Portable.exe
 
   publish-release:
-    name: Publish GitHub Release v1.2.0
+    name: Publish GitHub Release v1.2.1
     needs: [ build-ios, build-windows ]
     runs-on: ubuntu-latest
     steps:
@@ -90,28 +90,28 @@ jobs:
         with:
           path: artifacts
 
-      - name: Create or update Release v1.2.0 with EXE and IPA
+      - name: Create or update Release v1.2.1 with EXE and IPA
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat <<'NOTES' > release_notes.md
-          v1.2.0 正式版更新重點：
-          - 上方選單滑入／滑出全面升級為 60fps 彈性平移動畫（CSS cubic-bezier + Electron WebContentsView 同步平移動畫，徹底告別僵硬跳動）
-          - 新增首次開啟 4 步互動式動畫導覽教學（內含頂部滑動控制列動態示意、可拖拉下載列動畫示意、雙主題即時預覽；隨時可在「設定」重播）
-          - 新增「應用內自動檢查與下載更新」中心：啟動自動檢查新版本、頂部綠色「有新版」提示膠囊、即時進度條下載並一鍵重啟安裝（相容公開與私人倉庫 Token）
+          v1.2.1 正式版更新重點：
+          - Windows 與 iPhone 雙平台內建公開 Discord Application ID（1587454982855335968）與免 Client Secret 的 OAuth2 Implicit Grant 授權流程
+          - 所有使用者下載後打開即可直接一鍵「使用 Discord 登入」與啟用 Discord RPC，完全無需自己填寫任何金鑰，且安裝檔內不含任何 Client Secret 更安全！
+          - 完整包含 v1.2.0 的 60fps 上方選單滑動動畫、首次開啟 4 步互動式動畫導覽與應用內自動更新功能
           NOTES
-          if gh release view v1.2.0 -R "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload v1.2.0 \
-              artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.2.0-x64-Setup.exe \
-              artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.2.0-x64-Portable.exe \
+          if gh release view v1.2.1 -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload v1.2.1 \
+              artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.2.1-x64-Setup.exe \
+              artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.2.1-x64-Portable.exe \
               artifacts/YiDaiBrowser-iOS-Unsigned-IPA/YiDaiBrowser-iOS-Unsigned.ipa \
               -R "${{ github.repository }}" --clobber
           else
-            gh release create v1.2.0 \
-              artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.2.0-x64-Setup.exe \
-              artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.2.0-x64-Portable.exe \
+            gh release create v1.2.1 \
+              artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.2.1-x64-Setup.exe \
+              artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.2.1-x64-Portable.exe \
               artifacts/YiDaiBrowser-iOS-Unsigned-IPA/YiDaiBrowser-iOS-Unsigned.ipa \
               -R "${{ github.repository }}" \
-              --title "YiDai Browser 揖代虛界 v1.2.0" \
+              --title "YiDai Browser 揖代虛界 v1.2.1" \
               --notes-file release_notes.md
           fi

@@ -30,51 +30,62 @@ final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProvid
     }
 
     func loginDiscord(config: OAuthConfig) async throws -> (providerID: String, username: String, displayName: String, avatarURL: String?) {
-        let clientID = config.discordClientID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawClientID = config.discordClientID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clientID = rawClientID.isEmpty ? OAuthConfig.defaultDiscordClientID : rawClientID
         let clientSecret = config.discordClientSecret.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clientID.isEmpty && !clientSecret.isEmpty else {
-            throw NSError(domain: "YiDaiOAuth", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "請先在「OAuth2 設定」填入 Discord Client ID 與 Client Secret，並在 Discord 後台加入 Redirect URI：\(OAuthConfig.discordRedirectURI)"
-            ])
-        }
+        let useImplicit = clientSecret.isEmpty
 
         let state = randomBase64URL(24)
         var comps = URLComponents(string: "https://discord.com/oauth2/authorize")!
         comps.queryItems = [
             URLQueryItem(name: "client_id", value: clientID),
             URLQueryItem(name: "redirect_uri", value: OAuthConfig.discordRedirectURI),
-            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "response_type", value: useImplicit ? "token" : "code"),
             URLQueryItem(name: "scope", value: "identify"),
             URLQueryItem(name: "state", value: state)
         ]
 
         let callbackURL = try await startAuthSession(url: comps.url!, callbackScheme: "yidaibrowser")
-        let cbComps = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false)
-        let returnedState = cbComps?.queryItems?.first(where: { $0.name == "state" })?.value
-        guard returnedState == state,
-              let code = cbComps?.queryItems?.first(where: { $0.name == "code" })?.value else {
-            throw NSError(domain: "YiDaiOAuth", code: 2, userInfo: [NSLocalizedDescriptionKey: "Discord 授權驗證失敗或已取消。"])
-        }
 
-        // Exchange token
-        var tokenReq = URLRequest(url: URL(string: "https://discord.com/api/oauth2/token")!)
-        tokenReq.httpMethod = "POST"
-        tokenReq.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        var bodyComps = URLComponents()
-        bodyComps.queryItems = [
-            URLQueryItem(name: "client_id", value: clientID),
-            URLQueryItem(name: "client_secret", value: clientSecret),
-            URLQueryItem(name: "grant_type", value: "authorization_code"),
-            URLQueryItem(name: "code", value: code),
-            URLQueryItem(name: "redirect_uri", value: OAuthConfig.discordRedirectURI)
-        ]
-        tokenReq.httpBody = bodyComps.percentEncodedQuery?.data(using: .utf8)
+        let accessToken: String
+        if useImplicit {
+            let fragment = callbackURL.fragment ?? ""
+            let fragComps = URLComponents(string: "https://local.invalid?\(fragment)")
+            let returnedState = fragComps?.queryItems?.first(where: { $0.name == "state" })?.value
+            guard returnedState == state,
+                  let token = fragComps?.queryItems?.first(where: { $0.name == "access_token" })?.value,
+                  !token.isEmpty else {
+                throw NSError(domain: "YiDaiOAuth", code: 2, userInfo: [NSLocalizedDescriptionKey: "Discord 授權驗證失敗或已取消。"])
+            }
+            accessToken = token
+        } else {
+            let cbComps = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false)
+            let returnedState = cbComps?.queryItems?.first(where: { $0.name == "state" })?.value
+            guard returnedState == state,
+                  let code = cbComps?.queryItems?.first(where: { $0.name == "code" })?.value else {
+                throw NSError(domain: "YiDaiOAuth", code: 2, userInfo: [NSLocalizedDescriptionKey: "Discord 授權驗證失敗或已取消。"])
+            }
 
-        let (tokenData, tokenResp) = try await URLSession.shared.data(for: tokenReq)
-        guard let httpResp = tokenResp as? HTTPURLResponse, httpResp.statusCode == 200,
-              let tokenObj = try? JSONSerialization.jsonObject(with: tokenData) as? [String: Any],
-              let accessToken = tokenObj["access_token"] as? String else {
-            throw NSError(domain: "YiDaiOAuth", code: 3, userInfo: [NSLocalizedDescriptionKey: "Discord Token 交換失敗，請確認 Redirect URI 與金鑰設定。"])
+            var tokenReq = URLRequest(url: URL(string: "https://discord.com/api/oauth2/token")!)
+            tokenReq.httpMethod = "POST"
+            tokenReq.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            var bodyComps = URLComponents()
+            bodyComps.queryItems = [
+                URLQueryItem(name: "client_id", value: clientID),
+                URLQueryItem(name: "client_secret", value: clientSecret),
+                URLQueryItem(name: "grant_type", value: "authorization_code"),
+                URLQueryItem(name: "code", value: code),
+                URLQueryItem(name: "redirect_uri", value: OAuthConfig.discordRedirectURI)
+            ]
+            tokenReq.httpBody = bodyComps.percentEncodedQuery?.data(using: .utf8)
+
+            let (tokenData, tokenResp) = try await URLSession.shared.data(for: tokenReq)
+            guard let httpResp = tokenResp as? HTTPURLResponse, httpResp.statusCode == 200,
+                  let tokenObj = try? JSONSerialization.jsonObject(with: tokenData) as? [String: Any],
+                  let exchanged = tokenObj["access_token"] as? String else {
+                throw NSError(domain: "YiDaiOAuth", code: 3, userInfo: [NSLocalizedDescriptionKey: "Discord Token 交換失敗，請確認 Redirect URI 與金鑰設定。"])
+            }
+            accessToken = exchanged
         }
 
         var meReq = URLRequest(url: URL(string: "https://discord.com/api/users/@me")!)

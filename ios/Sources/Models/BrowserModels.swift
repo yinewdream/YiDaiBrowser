@@ -110,7 +110,8 @@ struct UserAccount: Codable, Identifiable, Equatable {
 }
 
 struct OAuthConfig: Codable {
-    var discordClientID: String = ""
+    static let defaultDiscordClientID = "1587454982855335968"
+    var discordClientID: String = OAuthConfig.defaultDiscordClientID
     var discordClientSecret: String = ""
     var googleClientID: String = ""
     var googleClientSecret: String = ""

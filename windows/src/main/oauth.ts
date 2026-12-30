@@ -63,7 +63,76 @@ function renderCallbackPage(success: boolean, title: string, message: string): s
     <p>${message}</p>
     <div class="brand">YiDai Browser 揖代虛界 ・ 小揖資訊服務</div>
   </div>
-  <script>setTimeout(() => window.close(), 2200);</script>
+  <script>setTimeout(() => window.close(), 1800);</script>
+</body>
+</html>`;
+}
+
+/**
+ * Bridge HTML page for zero-secret Discord Implicit Grant (response_type=token).
+ * Reads #access_token & #state from window.location.hash and posts them back to 127.0.0.1.
+ */
+function renderDiscordTokenBridgePage(): string {
+  return `<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <title>正在完成 Discord 登入 — YiDai Browser</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at top, #131b2e 0%, #07090f 70%);
+      color: #f1f5f9;
+      font-family: "Noto Sans TC", "Segoe UI", system-ui, sans-serif;
+    }
+    .card {
+      width: min(420px, 90vw);
+      padding: 32px;
+      border-radius: 24px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      text-align: center;
+    }
+    h1 { font-size: 20px; margin-bottom: 8px; }
+    p { font-size: 13px; color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1 id="title">正在驗證 Discord 帳號...</h1>
+    <p id="msg">請稍候片刻，即將自動返回 YiDai Browser（揖代虛界）。</p>
+  </div>
+  <script>
+    (async () => {
+      const hash = window.location.hash.replace(/^#/, '');
+      const params = new URLSearchParams(hash);
+      const payload = {
+        access_token: params.get('access_token') || '',
+        state: params.get('state') || '',
+        error: params.get('error') || ''
+      };
+      try {
+        const res = await fetch('/auth/discord/token-finish', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        document.getElementById('title').textContent = data.ok ? ('歡迎回來，' + data.displayName + '！') : '登入失敗';
+        document.getElementById('msg').textContent = data.ok
+          ? '已成功登入 YiDai Browser（揖代虛界），此視窗將自動關閉。'
+          : (data.error || '授權未完成，請關閉視窗重試。');
+      } catch (e) {
+        document.getElementById('title').textContent = '連線失敗';
+        document.getElementById('msg').textContent = '無法傳回授權資訊至本機瀏覽器。';
+      }
+      setTimeout(() => window.close(), 1400);
+    })();
+  </script>
 </body>
 </html>`;
 }
@@ -103,11 +172,10 @@ export class OAuthManager {
     const port = secrets.port || 43821;
 
     if (provider === 'discord') {
-      if (!secrets.discordClientId || !secrets.discordClientSecret) {
+      if (!secrets.discordClientId) {
         return {
           ok: false,
-          error:
-            '尚未設定 Discord OAuth2 Client ID / Client Secret。請先點下方「OAuth2 設定」填入，或設定專案根目錄的 .env 檔案。',
+          error: '尚未設定 Discord OAuth2 Client ID。請至「OAuth2 設定」填入。',
         };
       }
     } else {
@@ -119,6 +187,9 @@ export class OAuthManager {
         };
       }
     }
+
+    // Use zero-secret Implicit Grant for Discord whenever no client secret is stored
+    const useDiscordImplicit = provider === 'discord' && !secrets.discordClientSecret;
 
     const state = base64Url(crypto.randomBytes(24));
     const codeVerifier = base64Url(crypto.randomBytes(32));
@@ -133,7 +204,7 @@ export class OAuthManager {
       const params = new URLSearchParams({
         client_id: secrets.discordClientId,
         redirect_uri: redirectUri,
-        response_type: 'code',
+        response_type: useDiscordImplicit ? 'token' : 'code',
         scope: 'identify',
         state,
         prompt: 'consent',
@@ -160,7 +231,7 @@ export class OAuthManager {
         if (settled) return;
         settled = true;
         clearTimeout(timeout);
-        this.cleanup();
+        setTimeout(() => this.cleanup(), 500);
         if (parentWindow && !parentWindow.isDestroyed()) {
           parentWindow.focus();
         }
@@ -174,6 +245,39 @@ export class OAuthManager {
       const server = http.createServer(async (req, res) => {
         try {
           const reqUrl = new URL(req.url || '/', `http://127.0.0.1:${port}`);
+
+          // Zero-secret Discord Implicit Grant token completion endpoint
+          if (req.method === 'POST' && reqUrl.pathname === '/auth/discord/token-finish') {
+            const chunks: Buffer[] = [];
+            for await (const chunk of req) {
+              chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+            }
+            const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+              access_token?: string;
+              state?: string;
+              error?: string;
+            };
+
+            if (body.error) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: `授權已取消：${body.error}` }));
+              finish({ ok: false, error: `Discord 授權已取消或失敗：${body.error}` });
+              return;
+            }
+            if (!body.access_token || body.state !== state) {
+              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'State 安全驗證不符，請重試。' }));
+              finish({ ok: false, error: 'OAuth2 安全驗證失敗（state 不符）。' });
+              return;
+            }
+
+            const account = await this.fetchDiscordUser(body.access_token);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, displayName: account.displayName }));
+            finish({ ok: true, account });
+            return;
+          }
+
           if (reqUrl.pathname !== callbackPath) {
             res.writeHead(404);
             res.end('Not Found');
@@ -186,18 +290,21 @@ export class OAuthManager {
 
           if (errParam) {
             res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-            res.end(
-              renderCallbackPage(false, '授權已取消', `授權端回傳錯誤：${errParam}`)
-            );
+            res.end(renderCallbackPage(false, '授權已取消', `授權端回傳錯誤：${errParam}`));
             finish({ ok: false, error: `授權已取消或失敗：${errParam}` });
+            return;
+          }
+
+          // Serve hash-fragment bridge page for zero-secret Discord Implicit Grant
+          if (provider === 'discord' && useDiscordImplicit && !code) {
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end(renderDiscordTokenBridgePage());
             return;
           }
 
           if (!code || returnedState !== state) {
             res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-            res.end(
-              renderCallbackPage(false, '安全驗證失敗', 'State 驗證不相符，請重新登入。')
-            );
+            res.end(renderCallbackPage(false, '安全驗證失敗', 'State 驗證不相符，請重新登入。'));
             finish({ ok: false, error: 'OAuth2 安全驗證失敗（state 不符）。' });
             return;
           }
@@ -247,12 +354,10 @@ export class OAuthManager {
 
       server.listen(port, '127.0.0.1', () => {
         if (provider === 'google') {
-          // RFC 8252: Google OAuth requires opening in system external browser so Google never rejects embedded webviews
           shell.openExternal(authUrl).catch((err) => {
             finish({ ok: false, error: `無法開啟系統瀏覽器進行 Google 授權：${err.message}` });
           });
         } else {
-          // Discord works seamlessly in a clean in-app popup window
           const popup = new BrowserWindow({
             width: 520,
             height: 740,
@@ -280,6 +385,33 @@ export class OAuthManager {
           this.activePopup = popup;
         }
       });
+    });
+  }
+
+  private async fetchDiscordUser(accessToken: string): Promise<UserAccount> {
+    const userRes = await fetch('https://discord.com/api/users/@me', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!userRes.ok) {
+      throw new Error(`無法取得 Discord 使用者資料 (${userRes.status})。`);
+    }
+    const userJson = (await userRes.json()) as {
+      id: string;
+      username: string;
+      global_name?: string;
+      avatar?: string;
+    };
+
+    const avatarUrl = userJson.avatar
+      ? `https://cdn.discordapp.com/avatars/${userJson.id}/${userJson.avatar}.png?size=128`
+      : undefined;
+
+    return this.store.upsertOAuthAccount({
+      provider: 'discord',
+      providerId: userJson.id,
+      username: userJson.username,
+      displayName: userJson.global_name || userJson.username,
+      avatarUrl,
     });
   }
 
@@ -311,30 +443,7 @@ export class OAuthManager {
       throw new Error('Discord 未回傳有效的 Access Token。');
     }
 
-    const userRes = await fetch('https://discord.com/api/users/@me', {
-      headers: { Authorization: `Bearer ${tokenJson.access_token}` },
-    });
-    if (!userRes.ok) {
-      throw new Error(`無法取得 Discord 使用者資料 (${userRes.status})。`);
-    }
-    const userJson = (await userRes.json()) as {
-      id: string;
-      username: string;
-      global_name?: string;
-      avatar?: string;
-    };
-
-    const avatarUrl = userJson.avatar
-      ? `https://cdn.discordapp.com/avatars/${userJson.id}/${userJson.avatar}.png?size=128`
-      : undefined;
-
-    return this.store.upsertOAuthAccount({
-      provider: 'discord',
-      providerId: userJson.id,
-      username: userJson.username,
-      displayName: userJson.global_name || userJson.username,
-      avatarUrl,
-    });
+    return this.fetchDiscordUser(tokenJson.access_token);
   }
 
   private async exchangeGoogle(

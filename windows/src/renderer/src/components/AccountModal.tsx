@@ -502,9 +502,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                   isLight ? 'bg-slate-50 border-slate-200' : 'bg-white/[0.03] border-white/10'
                 }`}
               >
-                <div className="font-bold text-sm">回呼網址（Redirect URIs）</div>
+                <div className="font-bold text-sm">內建免金鑰 Discord 登入 & 進階自訂 OAuth2</div>
                 <p className="opacity-70">
-                  請在 Discord Developer Portal 與 Google Cloud Console 填入以下本機回呼網址：
+                  Discord 登入已內建 YiDai 官方公開 App ID（免填 Client Secret，所有使用者皆可直接一鍵登入）。若需設定 Google 登入或改用自己的 Discord App，可在此自訂並填入以下回呼網址：
                 </p>
                 {oauthCfg && (
                   <div className="space-y-1.5 pt-1">

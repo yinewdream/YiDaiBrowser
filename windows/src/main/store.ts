@@ -66,6 +66,8 @@ interface ProfileData {
 }
 
 export const GUEST_ACCOUNT_ID = 'guest';
+/** Public Discord Application ID (safe to ship in client; zero client secret required) */
+export const DEFAULT_DISCORD_CLIENT_ID = '1587454982855335968';
 
 const DEFAULT_SETTINGS: BrowserSettings = {
   theme: 'dark',
@@ -382,7 +384,9 @@ export class DataStore {
     port: number;
   } {
     const discordClientId =
-      this.oauthState.discordClientId.trim() || (process.env.DISCORD_CLIENT_ID || '').trim();
+      this.oauthState.discordClientId.trim() ||
+      (process.env.DISCORD_CLIENT_ID || '').trim() ||
+      DEFAULT_DISCORD_CLIENT_ID;
     const discordClientSecret =
       this.decryptSecret(
         this.oauthState.discordClientSecretEnc,
