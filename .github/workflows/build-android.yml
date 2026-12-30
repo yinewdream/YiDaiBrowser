@@ -1,0 +1,76 @@
+name: Build & Publish Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'android/**'
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: 'Optional existing run ID containing YiDaiBrowser-Android-APK artifact'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  android-release:
+    name: Build & Publish Android APK v1.3.0
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download pre-built APK from source run (fast path)
+        if: ${{ github.event.inputs.source_run_id != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p out-apk
+          gh run download "${{ github.event.inputs.source_run_id }}" \
+            -R "${{ github.repository }}" \
+            -n YiDaiBrowser-Android-APK \
+            -D out-apk
+          ls -lh out-apk/YiDai-Browser-1.3.0-Android.apk
+
+      - name: Setup JDK 17
+        if: ${{ github.event.inputs.source_run_id == '' }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle 8.8
+        if: ${{ github.event.inputs.source_run_id == '' }}
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.8
+
+      - name: Build Android Release APK
+        if: ${{ github.event.inputs.source_run_id == '' }}
+        working-directory: android
+        run: |
+          gradle assembleRelease --no-daemon --stacktrace
+          mkdir -p ../out-apk
+          cp app/build/outputs/apk/release/app-release.apk ../out-apk/YiDai-Browser-1.3.0-Android.apk
+          ls -lh ../out-apk/YiDai-Browser-1.3.0-Android.apk
+
+      - name: Upload Android APK to Release v1.3.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cat <<'NOTES' > release_notes.md
+          v1.3.0 全 5 平台正式版（Windows / macOS / Linux / iPhone / Android）：
+          - **新增原生 Android APK（免 Play 商店直接安裝）**：Kotlin + Jetpack Compose 打造，支援自動隱藏工具列、即時廣告過濾、忍者模式、對稱左右捷徑與 5 個預設設定檔、一鍵清除瀏覽紀錄、工具／稍後瀏覽清單、以圖搜圖、下載分享、免 Email 本地帳號與內建免填金鑰 Discord 一鍵登入！
+          - **新增 macOS 版（Apple Silicon `arm64` + Intel `x64` `.dmg`）與 Linux 版（`.AppImage` + `.deb`）**，支援 macOS 原生選單與快速鍵、Linux Snap/Flatpak Discord IPC 與跨平台應用內更新。
+          - **徹底修復桌面版頂部動畫抽搐 Bug**：改由主進程以 60fps 精準追蹤游標比例，滑鼠進入視窗頂部 20% 內越接近 10% 控制列越平滑滑下，頂部 0%～10% 鎖定展開絕不抖動！
+          - 同步附上 Windows 安裝版／免安裝版 EXE 與 iPhone 側載版 IPA。
+          NOTES
+          gh release upload v1.3.0 out-apk/YiDai-Browser-1.3.0-Android.apk \
+            -R "${{ github.repository }}" --clobber
+          gh release edit v1.3.0 -R "${{ github.repository }}" \
+            --title "YiDai Browser 揖代虛界 v1.3.0（Windows / macOS / Linux / iOS / Android 全平台版）" \
+            --notes-file release_notes.md

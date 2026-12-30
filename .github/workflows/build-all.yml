@@ -3,6 +3,9 @@ name: Build YiDai Browser (Windows + macOS + Linux + iOS + Android)
 on:
   push:
     branches: [ main, master ]
+    paths:
+      - 'windows/**'
+      - 'ios/**'
   workflow_dispatch:
 
 permissions:
