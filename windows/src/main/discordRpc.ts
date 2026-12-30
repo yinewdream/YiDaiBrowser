@@ -37,6 +37,9 @@ function getCandidateIpcPaths(): string[] {
       for (let i = 0; i < 10; i++) {
         paths.push(path.join(dir, `discord-ipc-${i}`));
         paths.push(path.join(dir, 'app', 'com.discordapp.Discord', `discord-ipc-${i}`));
+        paths.push(path.join(dir, 'app', 'com.discordapp.DiscordCanary', `discord-ipc-${i}`));
+        paths.push(path.join(dir, 'app', 'com.discordapp.DiscordPTB', `discord-ipc-${i}`));
+        paths.push(path.join(dir, 'snap.discord', `discord-ipc-${i}`));
       }
     }
   }

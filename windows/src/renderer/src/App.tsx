@@ -23,12 +23,12 @@ import { UpdateModal } from './components/UpdateModal';
 
 export default function App() {
   const [snapshot, setSnapshot] = useState<WindowSnapshot | null>(null);
-  const [hudHoverOpen, setHudHoverOpen] = useState(false);
+  const [hudProgress, setHudProgress] = useState(1);
+  const [hudUrlFocused, setHudUrlFocused] = useState(false);
   const [findBarOpen, setFindBarOpen] = useState(false);
   const [activeModal, setActiveModal] = useState<ModalKind | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
-  const hideTimerRef = useRef<number | null>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
   const onboardingCheckedRef = useRef(false);
   const notifiedUpdateVerRef = useRef<string>('');
@@ -71,14 +71,18 @@ export default function App() {
         );
       }
     });
+    const unsubHud = window.yidai.onHudProgress((progress) => {
+      setHudProgress(progress);
+    });
     const unsubUI = window.yidai.onUIEvent((ev) => {
       switch (ev.type) {
         case 'focus-url':
-          setHudHoverOpen(true);
+          setHudUrlFocused(true);
+          setHudProgress(1);
           window.setTimeout(() => {
             urlInputRef.current?.focus();
             urlInputRef.current?.select();
-          }, 30);
+          }, 40);
           break;
         case 'open-modal':
           if (ev.modal) setActiveModal(ev.modal);
@@ -113,13 +117,14 @@ export default function App() {
 
     return () => {
       unsubState();
+      unsubHud();
       unsubUI();
     };
   }, [pushToast]);
 
   const activeTab = snapshot?.tabs.find((t) => t.id === snapshot.activeTabId);
   const hudVisible = Boolean(
-    hudHoverOpen || snapshot?.settings.hudPinned || activeTab?.isHome
+    hudUrlFocused || snapshot?.settings.hudPinned || activeTab?.isHome
   );
   const downloadDockVisible = Boolean(snapshot?.settings.downloadDockVisible);
   const modalOpen = activeModal !== null;
@@ -128,26 +133,12 @@ export default function App() {
     if (!snapshot) return;
     void window.yidai.window.setLayout({
       hudVisible,
+      hudUrlFocused,
       findBarOpen,
       modalOpen,
       downloadDockVisible,
     });
-  }, [snapshot?.windowId, hudVisible, findBarOpen, modalOpen, downloadDockVisible]);
-
-  const handleHudHoverEnter = () => {
-    if (hideTimerRef.current) {
-      window.clearTimeout(hideTimerRef.current);
-      hideTimerRef.current = null;
-    }
-    setHudHoverOpen(true);
-  };
-
-  const handleHudHoverLeave = () => {
-    if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
-    hideTimerRef.current = window.setTimeout(() => {
-      setHudHoverOpen(false);
-    }, 360);
-  };
+  }, [snapshot?.windowId, hudVisible, hudUrlFocused, findBarOpen, modalOpen, downloadDockVisible]);
 
   if (!snapshot) {
     return (
@@ -212,11 +203,18 @@ export default function App() {
       {!snapshot.isFullScreen && (
         <TopHud
           snapshot={snapshot}
-          hudExpanded={hudHoverOpen}
+          hudProgress={hudProgress}
           isLight={isLight}
           urlInputRef={urlInputRef}
-          onHoverEnter={handleHudHoverEnter}
-          onHoverLeave={handleHudHoverLeave}
+          onUrlFocusChange={(focused) => setHudUrlFocused(focused)}
+          onRequestReveal={() => {
+            setHudUrlFocused(true);
+            setHudProgress(1);
+            window.setTimeout(() => {
+              urlInputRef.current?.focus();
+              urlInputRef.current?.select();
+            }, 30);
+          }}
           onOpenModal={(m) => setActiveModal(m)}
           onQuickClearHistory={() => void handleQuickClearHistory(false)}
           onToggleAdBlock={() => {
@@ -238,7 +236,9 @@ export default function App() {
             pushToast(
               'info',
               next ? '已釘選上方控制列' : '已恢復潔淨自動隱藏模式',
-              next ? '網址列將固定顯示於頂部' : '瀏覽網頁時自動收起，滑鼠移至頂部或按 Ctrl+L 即可叫出'
+              next
+                ? '網址列將固定顯示於頂部'
+                : '瀏覽網頁時自動收起，滑鼠移至頂部 20% 內越接近 10% 越平滑滑出'
             );
           }}
           onToggleDownloadDock={() =>

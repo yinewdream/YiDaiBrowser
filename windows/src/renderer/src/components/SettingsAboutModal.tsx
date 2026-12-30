@@ -160,7 +160,7 @@ export const SettingsAboutModal: React.FC<SettingsAboutModalProps> = ({
                 <label className="flex items-center justify-between gap-3 cursor-pointer">
                   <div>
                     <div className="font-semibold">自動隱藏上方網址列（潔淨沉浸模式）</div>
-                    <div className="opacity-60">開啟時瀏覽網頁僅保留頂部 6px 感應條，滑鼠移入或按 Ctrl+L 才浮現</div>
+                    <div className="opacity-60">開啟時瀏覽網頁僅保留頂部 6px 感應條，滑鼠移入頂部 20% 內越接近 10% 越平滑滑出</div>
                   </div>
                   <input
                     type="checkbox"
@@ -339,7 +339,7 @@ export const SettingsAboutModal: React.FC<SettingsAboutModalProps> = ({
                 <div className="text-base font-bold opacity-75">揖代虛界</div>
               </div>
               <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-sky-500/15 text-sky-400 border border-sky-400/30 font-semibold">
-                版本 v{updateStatus.currentVersion || '1.2.0'} ・ Chromium 核心
+                版本 v{updateStatus.currentVersion || '1.3.0'} ・ Chromium 核心
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -360,7 +360,7 @@ export const SettingsAboutModal: React.FC<SettingsAboutModalProps> = ({
                 </button>
               </div>
               <p className="max-w-md opacity-75 leading-relaxed">
-                由 <strong>小揖資訊服務</strong> 打造的次世代 Windows 桌面瀏覽器。主打絲滑動畫沉浸介面、忍者模式無痕隔離、內建廣告過濾、一鍵清除瀏覽紀錄、智慧常用首頁與以圖搜圖、情境設定檔、常駐可拖拉下載列，以及應用內自動更新。
+                由 <strong>小揖資訊服務</strong> 打造的次世代跨平台桌面瀏覽器（支援 Windows / macOS / Linux 與 iPhone 版）。主打防抽搐漸進式沉浸介面、忍者模式無痕隔離、內建廣告過濾、一鍵清除瀏覽紀錄、智慧常用首頁與以圖搜圖、情境設定檔、常駐可拖拉下載列，以及應用內自動更新。
               </p>
               <div className="pt-3 text-[11px] opacity-50">
                 Copyright © 2026 小揖資訊服務 All Rights Reserved.

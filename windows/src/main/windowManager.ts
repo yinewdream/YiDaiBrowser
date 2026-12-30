@@ -11,6 +11,7 @@ import {
   Input,
   Menu,
   nativeImage,
+  screen,
   Session,
   session,
   shell,
@@ -58,14 +59,62 @@ interface ManagedWindow {
   htmlFullScreen: boolean;
   findState: FindState;
   ninjaDownloads: DownloadItemInfo[];
+  hudProgress: number;
+  lastSentHudProgress: number;
   currentTopInset: number;
-  hudAnimTimer: NodeJS.Timeout | null;
+  hudTrackerTimer: NodeJS.Timeout | null;
 }
 
-const COLLAPSED_TOP_HEIGHT = 6;
-const EXPANDED_TOP_HEIGHT = 92;
+export const COLLAPSED_TOP_HEIGHT = 6;
+export const EXPANDED_TOP_HEIGHT = 92;
 const FIND_BAR_HEIGHT = 44;
 const DOWNLOAD_DOCK_HEIGHT = 46;
+
+export interface HudCursorEvalInput {
+  cursorX: number;
+  cursorY: number;
+  winX: number;
+  winY: number;
+  winWidth: number;
+  winHeight: number;
+  isFocused: boolean;
+  isForcedOpen: boolean;
+  isBlocked: boolean;
+  expandedHeight?: number;
+}
+
+/**
+ * Pure proportional HUD reveal curve:
+ * - Below top 20% of window -> 0 (hidden)
+ * - Inside top 20% -> 10% -> smoothly increases 0..1 as cursor approaches 10%
+ * - Within top 0%..10% (and at least full HUD height + 4px top border tolerance) -> locked 1.0 (zero twitch!)
+ */
+export function computeHudTargetProgress(input: HudCursorEvalInput): number {
+  if (input.isBlocked) return 0;
+  if (input.isForcedOpen) return 1;
+  if (!input.isFocused) return 0;
+
+  const { cursorX, cursorY, winX, winY, winWidth, winHeight } = input;
+  if (winWidth <= 0 || winHeight <= 0) return 0;
+
+  // Must be horizontally within window bounds (small 4px edge grace)
+  if (cursorX < winX - 4 || cursorX > winX + winWidth + 4) return 0;
+
+  const relY = cursorY - winY;
+  // Allow -4px top border tolerance so pushing mouse against top screen edge never flickers!
+  if (relY < -4) return 0;
+
+  const expandedH = input.expandedHeight ?? EXPANDED_TOP_HEIGHT;
+  // Top 10% (or at least the full 92px HUD height so clicking buttons/URL bar never collapses it)
+  const fullZoneY = Math.max(winHeight * 0.1, expandedH);
+  // Top 20% (with a minimum 60px travel band on short windows for smooth proportional motion)
+  const startZoneY = Math.max(winHeight * 0.2, fullZoneY + 60);
+
+  if (relY <= fullZoneY) return 1;
+  if (relY >= startZoneY) return 0;
+
+  return (startZoneY - relY) / (startZoneY - fullZoneY);
+}
 
 function buildSearchUrl(query: string, engine: SearchEngine): string {
   const q = encodeURIComponent(query);
@@ -323,11 +372,14 @@ export class BrowserWindowManager {
     const windowNonce = crypto.randomUUID();
     const winSession = this.getSessionForWindow(isNinja, windowNonce);
 
-    const iconFile = isNinja
-      ? this.getAssetPath('icon-dark.ico')
-      : this.getAssetPath('icon.ico');
-    const fallbackIcon = this.getAssetPath('icon.png');
-    const iconPath = fs.existsSync(iconFile) ? iconFile : fallbackIcon;
+    const pngIcon = this.getAssetPath('icon.png');
+    let iconPath = pngIcon;
+    if (process.platform === 'win32') {
+      const icoFile = isNinja
+        ? this.getAssetPath('icon-dark.ico')
+        : this.getAssetPath('icon.ico');
+      iconPath = fs.existsSync(icoFile) ? icoFile : pngIcon;
+    }
 
     const win = new BrowserWindow({
       width: 1360,
@@ -337,7 +389,8 @@ export class BrowserWindowManager {
       frame: false,
       resizable: true,
       movable: true,
-      thickFrame: true,
+      hasShadow: true,
+      ...(process.platform === 'win32' ? { thickFrame: true } : {}),
       title: isNinja
         ? 'YiDai Browser 揖代虛界 — 忍者模式'
         : 'YiDai Browser 揖代虛界',
@@ -351,6 +404,7 @@ export class BrowserWindowManager {
       },
     });
 
+    const initialProgress = settings.hudPinned || !options.initialUrl ? 1 : 0;
     const managed: ManagedWindow = {
       id: win.id,
       win,
@@ -362,6 +416,7 @@ export class BrowserWindowManager {
       totalBlockedAds: 0,
       layout: {
         hudVisible: settings.hudPinned,
+        hudUrlFocused: false,
         findBarOpen: false,
         modalOpen: false,
         downloadDockVisible: settings.downloadDockVisible,
@@ -374,8 +429,11 @@ export class BrowserWindowManager {
         matches: 0,
       },
       ninjaDownloads: [],
-      currentTopInset: settings.hudPinned ? EXPANDED_TOP_HEIGHT : COLLAPSED_TOP_HEIGHT,
-      hudAnimTimer: null,
+      hudProgress: initialProgress,
+      lastSentHudProgress: initialProgress,
+      currentTopInset:
+        COLLAPSED_TOP_HEIGHT + (EXPANDED_TOP_HEIGHT - COLLAPSED_TOP_HEIGHT) * initialProgress,
+      hudTrackerTimer: null,
     };
 
     this.windows.set(win.id, managed);
@@ -385,29 +443,29 @@ export class BrowserWindowManager {
       this.handleShortcut(managed, event, input);
     });
 
-    win.on('resize', () => this.updateActiveViewBounds(managed, false));
+    win.on('resize', () => this.updateActiveViewBounds(managed));
     win.on('maximize', () => {
-      this.updateActiveViewBounds(managed, false);
+      this.updateActiveViewBounds(managed);
       this.broadcastState(managed);
     });
     win.on('unmaximize', () => {
-      this.updateActiveViewBounds(managed, false);
+      this.updateActiveViewBounds(managed);
       this.broadcastState(managed);
     });
     win.on('enter-full-screen', () => {
-      this.updateActiveViewBounds(managed, false);
+      this.updateActiveViewBounds(managed);
       this.broadcastState(managed);
     });
     win.on('leave-full-screen', () => {
       managed.htmlFullScreen = false;
-      this.updateActiveViewBounds(managed, false);
+      this.updateActiveViewBounds(managed);
       this.broadcastState(managed);
     });
 
     win.on('closed', () => {
-      if (managed.hudAnimTimer) {
-        clearInterval(managed.hudAnimTimer);
-        managed.hudAnimTimer = null;
+      if (managed.hudTrackerTimer) {
+        clearInterval(managed.hudTrackerTimer);
+        managed.hudTrackerTimer = null;
       }
       for (const t of managed.tabs) {
         this.webContentsToWindow.delete(t.view.webContents.id);
@@ -441,8 +499,76 @@ export class BrowserWindowManager {
     const startUrl =
       options.initialUrl || (isNinja ? YIDAI_NINJA_HOME_URL : YIDAI_HOME_URL);
     this.createTab(managed, startUrl, true);
+    this.startHudCursorTracker(managed);
 
     return managed;
+  }
+
+  private startHudCursorTracker(mw: ManagedWindow): void {
+    if (mw.hudTrackerTimer) clearInterval(mw.hudTrackerTimer);
+    mw.hudTrackerTimer = setInterval(() => {
+      if (mw.win.isDestroyed()) {
+        if (mw.hudTrackerTimer) clearInterval(mw.hudTrackerTimer);
+        mw.hudTrackerTimer = null;
+        return;
+      }
+      if (mw.win.isMinimized() || mw.layout.modalOpen) return;
+
+      const settings = this.store.getSettings(this.store.getActiveAccount().id);
+      const activeTab = mw.tabs.find((t) => t.id === mw.activeTabId);
+      const isHome = Boolean(activeTab?.info.isHome);
+      const isFullScreen = mw.win.isFullScreen() || mw.htmlFullScreen;
+      const isForcedOpen = Boolean(settings.hudPinned || isHome || mw.layout.hudUrlFocused);
+
+      let target = 0;
+      if (isFullScreen) {
+        target = 0;
+      } else if (isForcedOpen) {
+        target = 1;
+      } else {
+        const cursor = screen.getCursorScreenPoint();
+        const bounds = mw.win.getContentBounds();
+        target = computeHudTargetProgress({
+          cursorX: cursor.x,
+          cursorY: cursor.y,
+          winX: bounds.x,
+          winY: bounds.y,
+          winWidth: bounds.width,
+          winHeight: bounds.height,
+          isFocused: mw.win.isFocused(),
+          isForcedOpen: false,
+          isBlocked: false,
+        });
+      }
+
+      if (isHome || isFullScreen) {
+        mw.hudProgress = target;
+      } else {
+        const diff = target - mw.hudProgress;
+        if (Math.abs(diff) < 0.004) {
+          mw.hudProgress = target;
+        } else {
+          // Smooth proportional spring follow (60fps, zero overshoot, zero top-edge twitch)
+          mw.hudProgress += diff * 0.26;
+        }
+      }
+
+      if (Math.abs(mw.hudProgress - mw.lastSentHudProgress) > 0.002) {
+        mw.lastSentHudProgress = mw.hudProgress;
+        this.syncViewTopAndNotifyHud(mw);
+      }
+    }, 16);
+  }
+
+  private syncViewTopAndNotifyHud(mw: ManagedWindow): void {
+    if (mw.win.isDestroyed()) return;
+    const topInset =
+      COLLAPSED_TOP_HEIGHT +
+      (EXPANDED_TOP_HEIGHT - COLLAPSED_TOP_HEIGHT) * mw.hudProgress +
+      (mw.layout.findBarOpen ? FIND_BAR_HEIGHT : 0);
+    mw.currentTopInset = topInset;
+    this.applyViewBoundsWithTop(mw, topInset);
+    mw.win.webContents.send('yidai:hud-progress', mw.hudProgress);
   }
 
   getManagedWindow(winId: number): ManagedWindow | undefined {
@@ -461,6 +587,7 @@ export class BrowserWindowManager {
     const wsState = this.store.getWorkspaces(activeAccount.id);
     return {
       windowId: mw.id,
+      platform: process.platform,
       isNinja: mw.isNinja,
       isMaximized: mw.win.isMaximized(),
       isFullScreen: mw.win.isFullScreen() || mw.htmlFullScreen,
@@ -486,7 +613,7 @@ export class BrowserWindowManager {
         : { connected: false, active: false },
       updateStatus: this.appUpdater
         ? this.appUpdater.getStatus()
-        : { phase: 'idle', currentVersion: app.getVersion() || '1.2.0' },
+        : { phase: 'idle', currentVersion: app.getVersion() || '1.3.0' },
     };
   }
 
@@ -513,10 +640,8 @@ export class BrowserWindowManager {
   }
 
   setLayout(mw: ManagedWindow, layout: LayoutStatePayload): void {
-    const hudChanged =
-      mw.layout.hudVisible !== layout.hudVisible || mw.layout.findBarOpen !== layout.findBarOpen;
     mw.layout = { ...layout };
-    this.updateActiveViewBounds(mw, hudChanged && !layout.modalOpen);
+    this.updateActiveViewBounds(mw);
   }
 
   private applyViewBoundsWithTop(mw: ManagedWindow, topInset: number): void {
@@ -540,8 +665,9 @@ export class BrowserWindowManager {
       }
 
       const bottomInset = mw.layout.downloadDockVisible ? DOWNLOAD_DOCK_HEIGHT : 0;
-      const edgeInset = isMax ? 0 : 5;
-      const bottomEdgeInset = isMax || mw.layout.downloadDockVisible ? 0 : 5;
+      const platformEdge = process.platform === 'darwin' ? 0 : process.platform === 'linux' ? 4 : 5;
+      const edgeInset = isMax ? 0 : platformEdge;
+      const bottomEdgeInset = isMax || mw.layout.downloadDockVisible ? 0 : platformEdge;
       const y = Math.round(topInset);
 
       tab.view.setBounds({
@@ -554,61 +680,24 @@ export class BrowserWindowManager {
     }
   }
 
-  updateActiveViewBounds(mw: ManagedWindow, animate = false): void {
+  updateActiveViewBounds(mw: ManagedWindow): void {
     if (mw.win.isDestroyed()) return;
     const settings = this.store.getSettings(this.store.getActiveAccount().id);
-    const hudShown = mw.layout.hudVisible || settings.hudPinned;
-    const targetTop =
-      (hudShown ? EXPANDED_TOP_HEIGHT : COLLAPSED_TOP_HEIGHT) +
-      (mw.layout.findBarOpen ? FIND_BAR_HEIGHT : 0);
-
-    if (mw.hudAnimTimer) {
-      clearInterval(mw.hudAnimTimer);
-      mw.hudAnimTimer = null;
-    }
-
     const activeTab = mw.tabs.find((t) => t.id === mw.activeTabId);
-    const canAnimate =
-      animate &&
-      activeTab &&
-      !activeTab.info.isHome &&
-      !mw.layout.modalOpen &&
-      !mw.win.isFullScreen() &&
-      !mw.htmlFullScreen &&
-      Math.abs(mw.currentTopInset - targetTop) > 1;
-
-    if (!canAnimate) {
-      mw.currentTopInset = targetTop;
-      this.applyViewBoundsWithTop(mw, targetTop);
-      return;
+    const isHome = Boolean(activeTab?.info.isHome);
+    if (isHome || settings.hudPinned) {
+      mw.hudProgress = 1;
+      if (Math.abs(mw.lastSentHudProgress - 1) > 0.002) {
+        mw.lastSentHudProgress = 1;
+        mw.win.webContents.send('yidai:hud-progress', 1);
+      }
     }
-
-    // Smooth 60fps easeOutCubic slide synced with TopHud CSS transition (220ms)
-    const startTop = mw.currentTopInset;
-    const delta = targetTop - startTop;
-    const durationMs = 220;
-    const startedAt = Date.now();
-
-    mw.hudAnimTimer = setInterval(() => {
-      if (mw.win.isDestroyed()) {
-        if (mw.hudAnimTimer) clearInterval(mw.hudAnimTimer);
-        mw.hudAnimTimer = null;
-        return;
-      }
-      const elapsed = Date.now() - startedAt;
-      const t = Math.min(1, elapsed / durationMs);
-      const eased = 1 - Math.pow(1 - t, 3);
-      const nextTop = startTop + delta * eased;
-      mw.currentTopInset = nextTop;
-      this.applyViewBoundsWithTop(mw, nextTop);
-
-      if (t >= 1) {
-        if (mw.hudAnimTimer) clearInterval(mw.hudAnimTimer);
-        mw.hudAnimTimer = null;
-        mw.currentTopInset = targetTop;
-        this.applyViewBoundsWithTop(mw, targetTop);
-      }
-    }, 16);
+    const topInset =
+      COLLAPSED_TOP_HEIGHT +
+      (EXPANDED_TOP_HEIGHT - COLLAPSED_TOP_HEIGHT) * mw.hudProgress +
+      (mw.layout.findBarOpen ? FIND_BAR_HEIGHT : 0);
+    mw.currentTopInset = topInset;
+    this.applyViewBoundsWithTop(mw, topInset);
   }
 
   // ===== Tab Lifecycle =====
@@ -1257,15 +1346,16 @@ export class BrowserWindowManager {
     const chosen = engine || settings.imageSearchEngine;
     const landing = getImageSearchLandingUrl(chosen);
     this.createTab(mw, landing, true);
+    const pasteKey = process.platform === 'darwin' ? '⌘V' : 'Ctrl+V';
     this.sendUIEvent(mw, {
       type: 'toast',
       toast: {
         type: 'info',
         title: '圖片已複製到剪貼簿',
-        description: '頁面載入後直接按 Ctrl+V 即可立即以圖搜圖！',
+        description: `頁面載入後直接按 ${pasteKey} 即可立即以圖搜圖！`,
       },
     });
-    return { ok: true, message: '已開啟以圖搜圖頁面並將圖片複製到剪貼簿，按 Ctrl+V 即可貼上搜尋。' };
+    return { ok: true, message: `已開啟以圖搜圖頁面並將圖片複製到剪貼簿，按 ${pasteKey} 即可貼上搜尋。` };
   }
 
   async pickImageAndSearch(
@@ -1284,12 +1374,13 @@ export class BrowserWindowManager {
     return this.searchImageByNativeImage(mw, img, engine);
   }
 
-  // ===== Standard Windows Chrome Keyboard Shortcuts =====
+  // ===== Cross-Platform Chrome/Safari Keyboard Shortcuts (Windows / macOS / Linux) =====
 
   private handleShortcut(mw: ManagedWindow, event: Event, input: Input): void {
     if (input.type !== 'keyDown') return;
 
-    const mod = input.control || input.meta;
+    const isMac = process.platform === 'darwin';
+    const mod = isMac ? input.meta : input.control || input.meta;
     const shift = input.shift;
     const alt = input.alt;
     const key = input.key.toLowerCase();
@@ -1333,7 +1424,7 @@ export class BrowserWindowManager {
       return;
     }
 
-    // Alt shortcuts
+    // Alt shortcuts (Windows / Linux)
     if (alt && !mod && !shift) {
       if (key === 'arrowleft' && activeTabId) {
         event.preventDefault();
@@ -1352,9 +1443,30 @@ export class BrowserWindowManager {
       }
     }
 
+    // macOS Ctrl+Tab / Ctrl+Shift+Tab tab switching & Cmd+Ctrl+F fullscreen
+    if (isMac && input.control && !input.meta) {
+      if (key === 'tab') {
+        event.preventDefault();
+        this.cycleTab(mw, shift ? -1 : 1);
+        return;
+      }
+    }
+    if (isMac && input.meta && input.control && key === 'f') {
+      event.preventDefault();
+      mw.win.setFullScreen(!mw.win.isFullScreen());
+      return;
+    }
+
     if (!mod) return;
 
-    // Ctrl + Shift combinations
+    // macOS Cmd+Option+I DevTools
+    if (isMac && alt && !shift && key === 'i') {
+      event.preventDefault();
+      if (activeTabId) this.openDevTools(mw, activeTabId);
+      return;
+    }
+
+    // Ctrl/Cmd + Shift combinations
     if (shift) {
       if (key === 'n') {
         event.preventDefault();
@@ -1389,7 +1501,7 @@ export class BrowserWindowManager {
       return;
     }
 
-    // Ctrl + key combinations
+    // Ctrl/Cmd + key combinations
     switch (key) {
       case 't':
         event.preventDefault();
@@ -1399,6 +1511,32 @@ export class BrowserWindowManager {
       case 'f4':
         event.preventDefault();
         if (activeTabId) this.closeTab(mw, activeTabId);
+        break;
+      case 'q':
+        if (isMac) {
+          event.preventDefault();
+          app.quit();
+        }
+        break;
+      case ',':
+        if (isMac) {
+          event.preventDefault();
+          this.sendUIEvent(mw, { type: 'open-modal', modal: 'settings' });
+        }
+        break;
+      case '[':
+      case 'arrowleft':
+        if (isMac && activeTabId) {
+          event.preventDefault();
+          this.goBack(mw, activeTabId);
+        }
+        break;
+      case ']':
+      case 'arrowright':
+        if (isMac && activeTabId) {
+          event.preventDefault();
+          this.goForward(mw, activeTabId);
+        }
         break;
       case 'n':
         event.preventDefault();

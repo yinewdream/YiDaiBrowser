@@ -145,6 +145,13 @@ const yidaiApi: YidaiAPI = {
     ipcRenderer.on('yidai:ui-event', handler);
     return () => ipcRenderer.removeListener('yidai:ui-event', handler);
   },
+  onHudProgress: (callback: (progress: number) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: number) => {
+      callback(progress);
+    };
+    ipcRenderer.on('yidai:hud-progress', handler);
+    return () => ipcRenderer.removeListener('yidai:hud-progress', handler);
+  },
 };
 
 contextBridge.exposeInMainWorld('yidai', yidaiApi);

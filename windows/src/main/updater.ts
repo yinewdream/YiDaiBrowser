@@ -138,13 +138,8 @@ export class AppUpdater {
         });
       }
 
-      // Prefer Setup.exe when installed, or Portable.exe when running as portable
-      const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_DIR);
-      const preferredAsset =
-        rel.assets.find((a) =>
-          isPortable ? /portable\.exe$/i.test(a.name) : /setup\.exe$/i.test(a.name)
-        ) ||
-        rel.assets.find((a) => /\.exe$/i.test(a.name));
+      // Select release asset matching the current OS and CPU architecture
+      const preferredAsset = this.selectPlatformAsset(rel.assets);
 
       this.latestAssetApiUrl = preferredAsset?.url || '';
 
@@ -171,6 +166,46 @@ export class AppUpdater {
     }
   }
 
+  private selectPlatformAsset(assets: GitHubAsset[]): GitHubAsset | undefined {
+    const plat = process.platform;
+    const arch = process.arch;
+
+    if (plat === 'win32') {
+      const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_DIR);
+      return (
+        assets.find((a) =>
+          isPortable ? /portable\.exe$/i.test(a.name) : /setup\.exe$/i.test(a.name)
+        ) || assets.find((a) => /\.exe$/i.test(a.name))
+      );
+    }
+
+    if (plat === 'darwin') {
+      const archPattern = arch === 'arm64' ? /arm64/i : /x64|intel/i;
+      return (
+        assets.find((a) => /\.dmg$/i.test(a.name) && archPattern.test(a.name)) ||
+        assets.find((a) => /\.dmg$/i.test(a.name)) ||
+        assets.find((a) => /mac.*\.zip$/i.test(a.name))
+      );
+    }
+
+    if (plat === 'linux') {
+      const archPattern = arch === 'arm64' ? /arm64|aarch64/i : /x64|amd64|x86_64/i;
+      if (process.env.APPIMAGE) {
+        return (
+          assets.find((a) => /\.AppImage$/i.test(a.name) && archPattern.test(a.name)) ||
+          assets.find((a) => /\.AppImage$/i.test(a.name))
+        );
+      }
+      return (
+        assets.find((a) => /\.AppImage$/i.test(a.name) && archPattern.test(a.name)) ||
+        assets.find((a) => /\.deb$/i.test(a.name) && archPattern.test(a.name)) ||
+        assets.find((a) => /\.(AppImage|deb)$/i.test(a.name))
+      );
+    }
+
+    return undefined;
+  }
+
   async downloadUpdate(): Promise<UpdateStatus> {
     if (this.status.phase !== 'available' && this.status.phase !== 'error') {
       return this.getStatus();
@@ -180,16 +215,24 @@ export class AppUpdater {
     const targetUrl =
       token && this.latestAssetApiUrl ? this.latestAssetApiUrl : this.status.downloadUrl;
     if (!targetUrl) {
+      const platLabel =
+        process.platform === 'darwin'
+          ? 'macOS'
+          : process.platform === 'linux'
+            ? 'Linux'
+            : 'Windows';
       return this.emit({
         phase: 'error',
-        error: '此版本尚未附上 Windows 安裝檔，請改前往 GitHub 頁面手動下載。',
+        error: `此版本尚未附上 ${platLabel} 安裝檔，請改前往 GitHub 頁面手動下載。`,
       });
     }
 
     this.abortController = new AbortController();
     const updateDir = path.join(app.getPath('temp'), 'yidai-browser-updates');
     fs.mkdirSync(updateDir, { recursive: true });
-    const fileName = this.status.assetName || `YiDai-Browser-Update-${Date.now()}.exe`;
+    const defaultExt =
+      process.platform === 'darwin' ? 'dmg' : process.platform === 'linux' ? 'AppImage' : 'exe';
+    const fileName = this.status.assetName || `YiDai-Browser-Update-${Date.now()}.${defaultExt}`;
     const destPath = path.join(updateDir, fileName);
 
     this.emit({
@@ -292,16 +335,24 @@ export class AppUpdater {
     }
 
     try {
-      const isSetup = /setup\.exe$/i.test(filePath);
       if (process.platform === 'win32') {
         // Launch Windows installer detached and quit current browser cleanly
-        const child = spawn(filePath, isSetup ? [] : [], {
+        const child = spawn(filePath, [], {
+          detached: true,
+          stdio: 'ignore',
+        });
+        child.unref();
+        setTimeout(() => app.quit(), 400);
+      } else if (process.platform === 'linux' && /\.AppImage$/i.test(filePath)) {
+        fs.chmodSync(filePath, 0o755);
+        const child = spawn(filePath, [], {
           detached: true,
           stdio: 'ignore',
         });
         child.unref();
         setTimeout(() => app.quit(), 400);
       } else {
+        // macOS .dmg (mounts in Finder) or Linux .deb (opens package installer)
         await shell.openPath(filePath);
       }
       return { ok: true };

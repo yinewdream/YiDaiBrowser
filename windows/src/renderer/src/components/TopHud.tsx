@@ -36,11 +36,11 @@ import { WorkspaceIcon } from './WorkspaceIcons';
 
 interface TopHudProps {
   snapshot: WindowSnapshot;
-  hudExpanded: boolean;
+  hudProgress: number;
   isLight: boolean;
   urlInputRef: React.RefObject<HTMLInputElement>;
-  onHoverEnter: () => void;
-  onHoverLeave: () => void;
+  onUrlFocusChange: (focused: boolean) => void;
+  onRequestReveal: () => void;
   onOpenModal: (modal: ModalKind) => void;
   onQuickClearHistory: () => void;
   onToggleAdBlock: () => void;
@@ -54,11 +54,11 @@ interface TopHudProps {
 
 export const TopHud: React.FC<TopHudProps> = ({
   snapshot,
-  hudExpanded,
+  hudProgress,
   isLight,
   urlInputRef,
-  onHoverEnter,
-  onHoverLeave,
+  onUrlFocusChange,
+  onRequestReveal,
   onOpenModal,
   onQuickClearHistory,
   onToggleAdBlock,
@@ -81,6 +81,9 @@ export const TopHud: React.FC<TopHudProps> = ({
     }
   }, [activeTab?.id, activeTab?.displayUrl, isEditingUrl]);
 
+  const isMac = snapshot.platform === 'darwin';
+  const modKey = isMac ? '⌘' : 'Ctrl+';
+
   const isBookmarked = Boolean(
     activeTab && !activeTab.isHome && snapshot.bookmarks.some((b) => b.url === activeTab.url)
   );
@@ -96,12 +99,20 @@ export const TopHud: React.FC<TopHudProps> = ({
     snapshot.workspaces[0];
 
   const logoSrc = isLight ? './assets/logo-light.png' : './assets/logo-dark.png';
-  const showFullHud = hudExpanded || snapshot.settings.hudPinned || Boolean(activeTab?.isHome);
+  const effectiveProgress =
+    snapshot.settings.hudPinned || Boolean(activeTab?.isHome) || isEditingUrl
+      ? 1
+      : Math.max(0, Math.min(1, hudProgress));
+  const currentHeight = 6 + 86 * effectiveProgress;
+  const headerTranslateY = -(1 - effectiveProgress) * 86;
+  const headerOpacity = Math.min(1, effectiveProgress * 1.35);
+  const stripOpacity = Math.max(0, 1 - effectiveProgress * 2.4);
 
   const handleUrlSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeTab) return;
     setIsEditingUrl(false);
+    onUrlFocusChange(false);
     urlInputRef.current?.blur();
     void window.yidai.tabs.navigate(activeTab.id, urlValue);
   };
@@ -138,12 +149,8 @@ export const TopHud: React.FC<TopHudProps> = ({
 
   return (
     <div
-      onMouseEnter={onHoverEnter}
-      onMouseLeave={() => {
-        if (!isEditingUrl) onHoverLeave();
-      }}
-      style={{ height: showFullHud ? 92 : 6 }}
-      className={`relative w-full z-40 overflow-hidden shrink-0 transition-[height] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+      style={{ height: `${currentHeight}px` }}
+      className={`relative w-full z-40 overflow-hidden shrink-0 will-change-[height] ${
         snapshot.isNinja
           ? 'bg-[#090612]'
           : isLight
@@ -151,13 +158,15 @@ export const TopHud: React.FC<TopHudProps> = ({
             : 'bg-[#07090f]'
       }`}
     >
-      {/* Collapsed 6px Luminous Hover Sensor Strip (fades out gracefully as HUD glides down) */}
+      {/* Collapsed 6px Luminous Hover Sensor Strip (fades out smoothly as HUD glides down) */}
       <div
-        onClick={onHoverEnter}
-        className={`absolute top-0 inset-x-0 h-[6px] flex items-center justify-center cursor-pointer transition-opacity duration-200 z-20 ${
-          showFullHud ? 'opacity-0 pointer-events-none' : 'opacity-100'
-        }`}
-        title="移至此處或按 Ctrl+L 滑出控制列"
+        onClick={onRequestReveal}
+        style={{
+          opacity: stripOpacity,
+          pointerEvents: effectiveProgress > 0.25 ? 'none' : 'auto',
+        }}
+        className="absolute top-0 inset-x-0 h-[6px] flex items-center justify-center cursor-pointer z-20"
+        title={`滑鼠移至視窗頂部 20% 內即平滑滑出（越接近 10% 越展開），或按 ${modKey}L`}
       >
         <div
           className={`h-[3px] w-16 rounded-full opacity-80 hover:opacity-100 hover:w-28 transition-all duration-200 ${
@@ -166,13 +175,14 @@ export const TopHud: React.FC<TopHudProps> = ({
         />
       </div>
 
-      {/* Full 92px Glassmorphic HUD (glides in/out with spring easing) */}
+      {/* Full 92px Glassmorphic HUD (pixel-locked to 60fps proportional cursor progress) */}
       <header
-        className={`absolute top-0 inset-x-0 h-[92px] w-full flex flex-col border-b backdrop-blur-xl transition-all duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${shellBg} ${
-          showFullHud
-            ? 'translate-y-0 opacity-100'
-            : '-translate-y-[84px] opacity-0 pointer-events-none'
-        }`}
+        style={{
+          transform: `translate3d(0, ${headerTranslateY}px, 0)`,
+          opacity: headerOpacity,
+          pointerEvents: effectiveProgress < 0.15 ? 'none' : 'auto',
+        }}
+        className={`absolute top-0 inset-x-0 h-[92px] w-full flex flex-col border-b backdrop-blur-xl will-change-transform ${shellBg}`}
       >
       {/* Row 1: Tabs & True Draggable Window Titlebar (38px) */}
       {/* Top 3px is left clear of drag so top-edge window resize works cleanly on Windows */}
@@ -404,11 +414,22 @@ export const TopHud: React.FC<TopHudProps> = ({
             value={urlValue}
             onFocus={(e) => {
               setIsEditingUrl(true);
+              onUrlFocusChange(true);
               e.currentTarget.select();
             }}
-            onBlur={() => setIsEditingUrl(false)}
+            onBlur={() => {
+              setIsEditingUrl(false);
+              onUrlFocusChange(false);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setIsEditingUrl(false);
+                onUrlFocusChange(false);
+                e.currentTarget.blur();
+              }
+            }}
             onChange={(e) => setUrlValue(e.target.value)}
-            placeholder="輸入網址或搜尋關鍵字... (Ctrl+L)"
+            placeholder={`輸入網址或搜尋關鍵字... (${modKey}L)`}
             className="flex-1 bg-transparent outline-none text-[13px] placeholder:opacity-50"
           />
 

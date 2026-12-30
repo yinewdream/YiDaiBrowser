@@ -146,9 +146,9 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
           {step === 1 && (
             <div className="space-y-4">
               <div className="text-center space-y-1">
-                <h2 className="text-xl font-extrabold">絲滑滑動控制列：網頁滿版不擋畫面</h2>
+                <h2 className="text-xl font-extrabold">絲滑漸進滑動控制列：網頁滿版不擋畫面</h2>
                 <p className="text-xs opacity-70">
-                  瀏覽網頁時上方自動收合為細長彩虹感應條；滑鼠移到頂端或按 <kbd className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-400 font-mono">Ctrl+L</kbd> 即平滑滑出！
+                  瀏覽網頁時自動收合；滑鼠進入視窗頂部 20% 內越接近 10% 控制列越平滑滑下（頂部鎖定不抽搐），也可按 <kbd className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-400 font-mono">Ctrl+L / ⌘L</kbd> 叫出！
                 </p>
               </div>
 

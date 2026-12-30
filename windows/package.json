@@ -1,11 +1,12 @@
 {
   "name": "yidai-browser",
   "productName": "YiDai Browser",
-  "version": "1.2.1",
-  "description": "YiDai Browser（揖代虛界）— 小揖資訊服務打造的沉浸式次世代桌面瀏覽器",
+  "version": "1.3.0",
+  "description": "YiDai Browser（揖代虛界）— 小揖資訊服務打造的跨平台沉浸式次世代桌面瀏覽器（Windows / macOS / Linux）",
   "author": {
     "name": "小揖資訊服務"
   },
+  "homepage": "https://github.com/yinewdream/YiDaiBrowser",
   "license": "MIT",
   "main": "dist-electron/main/index.js",
   "scripts": {
@@ -19,6 +20,8 @@
     "start": "npm run build && electron .",
     "dist:win": "npm run build && electron-builder --win",
     "dist:win:portable": "npm run build && electron-builder --win portable",
+    "dist:mac": "npm run build && electron-builder --mac",
+    "dist:linux": "npm run build && electron-builder --linux",
     "dist:dir": "npm run build && electron-builder --dir"
   },
   "dependencies": {
@@ -86,6 +89,44 @@
       "shortcutName": "YiDai Browser 揖代虛界",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico"
+    },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.png",
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["arm64", "x64"]
+        }
+      ],
+      "artifactName": "YiDai-Browser-${version}-mac-${arch}.${ext}"
+    },
+    "dmg": {
+      "title": "YiDai Browser 揖代虛界"
+    },
+    "linux": {
+      "category": "Network;WebBrowser;",
+      "maintainer": "小揖資訊服務 <support@xiaoyi.local>",
+      "icon": "build/icon.png",
+      "desktop": {
+        "Name": "YiDai Browser 揖代虛界",
+        "Comment": "小揖資訊服務打造的沉浸式次世代桌面瀏覽器",
+        "StartupWMClass": "yidai-browser"
+      },
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": ["x64"]
+        },
+        {
+          "target": "deb",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "YiDai-Browser-${version}-linux-${arch}.${ext}"
     }
   }
 }

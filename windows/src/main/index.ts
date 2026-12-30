@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import dotenv from 'dotenv';
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, net, protocol } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol } from 'electron';
 import { DataStore } from './store';
 import { DiscordRpcManager } from './discordRpc';
 import { OAuthManager } from './oauth';
@@ -535,6 +535,62 @@ app.whenReady().then(() => {
   });
 
   registerIpcHandlers();
+
+  if (process.platform === 'darwin') {
+    const macMenu = Menu.buildFromTemplate([
+      {
+        label: 'YiDai Browser',
+        submenu: [
+          { role: 'about', label: '關於 YiDai Browser（揖代虛界）' },
+          { type: 'separator' },
+          { role: 'hide', label: '隱藏 YiDai Browser' },
+          { role: 'hideOthers', label: '隱藏其他' },
+          { role: 'unhide', label: '全部顯示' },
+          { type: 'separator' },
+          { role: 'quit', label: '結束 YiDai Browser' },
+        ],
+      },
+      {
+        label: '檔案',
+        submenu: [
+          {
+            label: '開新視窗',
+            accelerator: 'CmdOrCtrl+N',
+            click: () => windowManager.createWindow({ isNinja: false }),
+          },
+          {
+            label: '開啟忍者模式視窗',
+            accelerator: 'CmdOrCtrl+Shift+N',
+            click: () => windowManager.createWindow({ isNinja: true }),
+          },
+        ],
+      },
+      {
+        label: '編輯',
+        submenu: [
+          { role: 'undo', label: '還原' },
+          { role: 'redo', label: '重做' },
+          { type: 'separator' },
+          { role: 'cut', label: '剪下' },
+          { role: 'copy', label: '複製' },
+          { role: 'paste', label: '貼上' },
+          { role: 'selectAll', label: '全選' },
+        ],
+      },
+      {
+        label: '視窗',
+        submenu: [
+          { role: 'minimize', label: '最小化' },
+          { role: 'zoom', label: '縮放' },
+          { role: 'front', label: '全部移至最前' },
+        ],
+      },
+    ]);
+    Menu.setApplicationMenu(macMenu);
+  } else {
+    Menu.setApplicationMenu(null);
+  }
+
   windowManager.createWindow({ isNinja: false });
 
   app.on('second-instance', () => {

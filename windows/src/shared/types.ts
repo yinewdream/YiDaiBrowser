@@ -229,6 +229,7 @@ export interface FindState {
 
 export interface WindowSnapshot {
   windowId: number;
+  platform: 'win32' | 'darwin' | 'linux' | string;
   isNinja: boolean;
   isMaximized: boolean;
   isFullScreen: boolean;
@@ -285,6 +286,7 @@ export interface UIEventPayload {
 
 export interface LayoutStatePayload {
   hudVisible: boolean;
+  hudUrlFocused?: boolean;
   findBarOpen: boolean;
   modalOpen: boolean;
   downloadDockVisible: boolean;
@@ -413,4 +415,5 @@ export interface YidaiAPI {
   };
   onStateChange: (callback: (snapshot: WindowSnapshot) => void) => () => void;
   onUIEvent: (callback: (event: UIEventPayload) => void) => () => void;
+  onHudProgress: (callback: (progress: number) => void) => () => void;
 }

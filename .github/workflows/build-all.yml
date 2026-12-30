@@ -1,4 +1,4 @@
-name: Build YiDai Browser (Windows EXE + iOS IPA)
+name: Build YiDai Browser (Windows + macOS + Linux + iOS)
 
 on:
   push:
@@ -77,12 +77,74 @@ jobs:
         with:
           name: YiDaiBrowser-Windows-EXE
           path: |
-            windows/release/YiDai-Browser-1.2.1-x64-Setup.exe
-            windows/release/YiDai-Browser-1.2.1-x64-Portable.exe
+            windows/release/YiDai-Browser-1.3.0-x64-Setup.exe
+            windows/release/YiDai-Browser-1.3.0-x64-Portable.exe
+
+  build-macos:
+    name: Build macOS DMG (Apple Silicon + Intel)
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build macOS DMG (arm64 + x64)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: |
+          npm run dist:mac
+          ls -lh release/*.dmg
+
+      - name: Upload macOS DMG Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: YiDaiBrowser-macOS-DMG
+          path: windows/release/*.dmg
+
+  build-linux:
+    name: Build Linux (AppImage + DEB)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Linux AppImage & DEB
+        run: |
+          npm run dist:linux
+          ls -lh release/*.AppImage release/*.deb
+
+      - name: Upload Linux Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: YiDaiBrowser-Linux
+          path: |
+            windows/release/*.AppImage
+            windows/release/*.deb
 
   publish-release:
-    name: Publish GitHub Release v1.2.1
-    needs: [ build-ios, build-windows ]
+    name: Publish GitHub Release v1.3.0
+    needs: [ build-ios, build-windows, build-macos, build-linux ]
     runs-on: ubuntu-latest
     steps:
       - name: Download all build artifacts
@@ -90,28 +152,31 @@ jobs:
         with:
           path: artifacts
 
-      - name: Create or update Release v1.2.1 with EXE and IPA
+      - name: Create or update Release v1.3.0 (All Platforms)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          ls -lh artifacts/*/*
           cat <<'NOTES' > release_notes.md
-          v1.2.1 正式版更新重點：
-          - Windows 與 iPhone 雙平台內建公開 Discord Application ID（1587454982855335968）與免 Client Secret 的 OAuth2 Implicit Grant 授權流程
-          - 所有使用者下載後打開即可直接一鍵「使用 Discord 登入」與啟用 Discord RPC，完全無需自己填寫任何金鑰，且安裝檔內不含任何 Client Secret 更安全！
-          - 完整包含 v1.2.0 的 60fps 上方選單滑動動畫、首次開啟 4 步互動式動畫導覽與應用內自動更新功能
+          v1.3.0 全平台正式版更新重點：
+          - 正式推出 macOS 版（Apple Silicon `arm64` + Intel `x64` `.dmg`）與 Linux 版（`.AppImage` 通用免安裝 + `.deb` Debian/Ubuntu 安裝檔）！
+          - 完整支援 macOS 原生選單與快速鍵（⌘C/V/L/T/W/[/]/Q、⌘, 設定、⌘⌥I 開發者工具）、Linux Snap/Flatpak 與 macOS Discord IPC 連線，以及跨平台應用內自動更新。
+          - 徹底修復滑鼠移到頂部邊緣時上方控制列動畫抽搐 Bug：改由主進程以 60fps 精準追蹤游標比例，滑鼠進入視窗頂部 20% 內越接近 10% 控制列越平滑滑下，到達頂部 0%～10%（含頂部螢幕邊界）鎖定完全展開不抖動！
+          - 同步包含內建免填金鑰 Discord OAuth2 登入 & RPC、忍者模式、廣告過濾、情境設定檔、常駐可拖拉下載列與 iPhone 側載版 IPA。
           NOTES
-          if gh release view v1.2.1 -R "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload v1.2.1 \
-              artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.2.1-x64-Setup.exe \
-              artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.2.1-x64-Portable.exe \
-              artifacts/YiDaiBrowser-iOS-Unsigned-IPA/YiDaiBrowser-iOS-Unsigned.ipa \
-              -R "${{ github.repository }}" --clobber
+          FILES=(
+            artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.3.0-x64-Setup.exe
+            artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.3.0-x64-Portable.exe
+            artifacts/YiDaiBrowser-macOS-DMG/*.dmg
+            artifacts/YiDaiBrowser-Linux/*.AppImage
+            artifacts/YiDaiBrowser-Linux/*.deb
+            artifacts/YiDaiBrowser-iOS-Unsigned-IPA/YiDaiBrowser-iOS-Unsigned.ipa
+          )
+          if gh release view v1.3.0 -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload v1.3.0 "${FILES[@]}" -R "${{ github.repository }}" --clobber
           else
-            gh release create v1.2.1 \
-              artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.2.1-x64-Setup.exe \
-              artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.2.1-x64-Portable.exe \
-              artifacts/YiDaiBrowser-iOS-Unsigned-IPA/YiDaiBrowser-iOS-Unsigned.ipa \
+            gh release create v1.3.0 "${FILES[@]}" \
               -R "${{ github.repository }}" \
-              --title "YiDai Browser 揖代虛界 v1.2.1" \
+              --title "YiDai Browser 揖代虛界 v1.3.0（Windows / macOS / Linux / iOS 全平台版）" \
               --notes-file release_notes.md
           fi
