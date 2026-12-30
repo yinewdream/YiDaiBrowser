@@ -7,6 +7,7 @@ import { app, BrowserWindow, dialog, ipcMain, nativeImage, net, protocol } from 
 import { DataStore } from './store';
 import { DiscordRpcManager } from './discordRpc';
 import { OAuthManager } from './oauth';
+import { AppUpdater } from './updater';
 import { BrowserWindowManager } from './windowManager';
 import {
   BrowserSettings,
@@ -45,6 +46,7 @@ if (!gotLock) {
 let store: DataStore;
 let oauthManager: OAuthManager;
 let discordRpc: DiscordRpcManager;
+let appUpdater: AppUpdater;
 let windowManager: BrowserWindowManager;
 
 function copyMediaToStore(srcPath: string, prefix: string): { filePath: string; mediaUrl: string } {
@@ -395,10 +397,18 @@ function registerIpcHandlers(): void {
     }
   });
 
-  // ===== Settings =====
+  // ===== Settings & In-App Updater =====
   ipcMain.handle('settings:update', (_event, partial: Partial<BrowserSettings>) => {
     return windowManager.applySettingsUpdate(partial);
   });
+  ipcMain.handle('updater:get-status', () => appUpdater.getStatus());
+  ipcMain.handle('updater:check', (_event, silent = false) => appUpdater.checkForUpdates(silent));
+  ipcMain.handle('updater:download', () => appUpdater.downloadUpdate());
+  ipcMain.handle('updater:cancel', () => {
+    appUpdater.cancelDownload();
+  });
+  ipcMain.handle('updater:install', () => appUpdater.installAndRestart());
+  ipcMain.handle('updater:open-page', () => appUpdater.openReleasePage());
 
   // ===== Accounts & OAuth2 =====
   ipcMain.handle('accounts:list', () => ({
@@ -494,7 +504,20 @@ app.whenReady().then(() => {
   store = new DataStore();
   oauthManager = new OAuthManager(store);
   discordRpc = new DiscordRpcManager();
-  windowManager = new BrowserWindowManager(store, discordRpc);
+  appUpdater = new AppUpdater(() => {
+    const acc = store.getActiveAccount();
+    return store.getSettings(acc.id).githubUpdateToken || process.env.YIDAI_UPDATE_TOKEN || '';
+  });
+  windowManager = new BrowserWindowManager(store, discordRpc, appUpdater);
+
+  // Silent background check for updates 6s after launch
+  setTimeout(() => {
+    const acc = store.getActiveAccount();
+    const s = store.getSettings(acc.id);
+    if (s.autoCheckUpdates !== false) {
+      void appUpdater.checkForUpdates(true);
+    }
+  }, 6000);
 
   // Safe local media handler for imported background images & MP3 files
   protocol.handle('yidai-media', (request) => {

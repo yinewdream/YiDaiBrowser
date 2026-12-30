@@ -100,6 +100,14 @@ const yidaiApi: YidaiAPI = {
   settings: {
     update: (partial: Partial<BrowserSettings>) => ipcRenderer.invoke('settings:update', partial),
   },
+  updater: {
+    getStatus: () => ipcRenderer.invoke('updater:get-status'),
+    check: (silent = false) => ipcRenderer.invoke('updater:check', silent),
+    download: () => ipcRenderer.invoke('updater:download'),
+    cancelDownload: () => ipcRenderer.invoke('updater:cancel'),
+    installAndRestart: () => ipcRenderer.invoke('updater:install'),
+    openReleasePage: () => ipcRenderer.invoke('updater:open-page'),
+  },
   accounts: {
     list: () => ipcRenderer.invoke('accounts:list'),
     registerLocal: (payload) => ipcRenderer.invoke('accounts:register-local', payload),

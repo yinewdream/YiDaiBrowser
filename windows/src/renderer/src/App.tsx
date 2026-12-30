@@ -18,6 +18,8 @@ import { SettingsAboutModal } from './components/SettingsAboutModal';
 import { ListsModal } from './components/ListsModal';
 import { HomeSettingsModal } from './components/HomeSettingsModal';
 import { DiscordRpcModal } from './components/DiscordRpcModal';
+import { OnboardingModal } from './components/OnboardingModal';
+import { UpdateModal } from './components/UpdateModal';
 
 export default function App() {
   const [snapshot, setSnapshot] = useState<WindowSnapshot | null>(null);
@@ -28,6 +30,8 @@ export default function App() {
 
   const hideTimerRef = useRef<number | null>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
+  const onboardingCheckedRef = useRef(false);
+  const notifiedUpdateVerRef = useRef<string>('');
 
   const pushToast = useCallback(
     (type: ToastMessage['type'], title: string, description?: string) => {
@@ -41,9 +45,31 @@ export default function App() {
   );
 
   useEffect(() => {
-    void window.yidai.window.getSnapshot().then(setSnapshot);
+    void window.yidai.window.getSnapshot().then((initial) => {
+      setSnapshot(initial);
+      if (
+        !onboardingCheckedRef.current &&
+        !initial.isNinja &&
+        initial.settings.hasCompletedOnboarding === false
+      ) {
+        onboardingCheckedRef.current = true;
+        setActiveModal('onboarding');
+      }
+    });
     const unsubState = window.yidai.onStateChange((next) => {
       setSnapshot(next);
+      if (
+        next.updateStatus.phase === 'available' &&
+        next.updateStatus.latestVersion &&
+        notifiedUpdateVerRef.current !== next.updateStatus.latestVersion
+      ) {
+        notifiedUpdateVerRef.current = next.updateStatus.latestVersion;
+        pushToast(
+          'info',
+          `發現新版本 v${next.updateStatus.latestVersion}`,
+          '點擊頂部綠色「有新版」按鈕即可直接應用內下載更新！'
+        );
+      }
     });
     const unsubUI = window.yidai.onUIEvent((ev) => {
       switch (ev.type) {
@@ -348,9 +374,35 @@ export default function App() {
         <SettingsAboutModal
           initialTab={activeModal === 'about' ? 'about' : 'general'}
           settings={snapshot.settings}
+          updateStatus={snapshot.updateStatus}
+          isLight={isLight}
+          onUpdateSettings={handleUpdateSettings}
+          onOpenUpdateModal={() => setActiveModal('update')}
+          onReplayOnboarding={() => setActiveModal('onboarding')}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal === 'update' && (
+        <UpdateModal
+          status={snapshot.updateStatus}
+          settings={snapshot.settings}
           isLight={isLight}
           onUpdateSettings={handleUpdateSettings}
           onClose={() => setActiveModal(null)}
+          onToast={(type, title, desc) => pushToast(type, title, desc)}
+        />
+      )}
+
+      {activeModal === 'onboarding' && (
+        <OnboardingModal
+          theme={snapshot.settings.theme}
+          onSelectTheme={(t) => void handleUpdateSettings({ theme: t })}
+          onFinish={() => {
+            void handleUpdateSettings({ hasCompletedOnboarding: true });
+            setActiveModal(null);
+            pushToast('success', '歡迎進入揖代虛界！', '隨時可在「設定」重看新手教學動畫');
+          }}
         />
       )}
 

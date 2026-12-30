@@ -20,6 +20,7 @@ import {
 import { AdBlocker } from './adblock';
 import { DiscordRpcManager } from './discordRpc';
 import { DataStore } from './store';
+import { AppUpdater } from './updater';
 import {
   DownloadItemInfo,
   FindState,
@@ -57,6 +58,8 @@ interface ManagedWindow {
   htmlFullScreen: boolean;
   findState: FindState;
   ninjaDownloads: DownloadItemInfo[];
+  currentTopInset: number;
+  hudAnimTimer: NodeJS.Timeout | null;
 }
 
 const COLLAPSED_TOP_HEIGHT = 6;
@@ -158,13 +161,19 @@ export class BrowserWindowManager {
 
   constructor(
     private readonly store: DataStore,
-    private readonly discordRpc?: DiscordRpcManager
+    private readonly discordRpc?: DiscordRpcManager,
+    private readonly appUpdater?: AppUpdater
   ) {
     const account = this.store.getActiveAccount();
     const settings = this.store.getSettings(account.id);
     this.adBlocker = new AdBlocker(settings.adBlockEnabled, settings.customAdBlockDomains);
     if (this.discordRpc) {
       this.discordRpc.setStatusListener(() => {
+        this.broadcastAllWindows();
+      });
+    }
+    if (this.appUpdater) {
+      this.appUpdater.setListener(() => {
         this.broadcastAllWindows();
       });
     }
@@ -365,6 +374,8 @@ export class BrowserWindowManager {
         matches: 0,
       },
       ninjaDownloads: [],
+      currentTopInset: settings.hudPinned ? EXPANDED_TOP_HEIGHT : COLLAPSED_TOP_HEIGHT,
+      hudAnimTimer: null,
     };
 
     this.windows.set(win.id, managed);
@@ -374,26 +385,30 @@ export class BrowserWindowManager {
       this.handleShortcut(managed, event, input);
     });
 
-    win.on('resize', () => this.updateActiveViewBounds(managed));
+    win.on('resize', () => this.updateActiveViewBounds(managed, false));
     win.on('maximize', () => {
-      this.updateActiveViewBounds(managed);
+      this.updateActiveViewBounds(managed, false);
       this.broadcastState(managed);
     });
     win.on('unmaximize', () => {
-      this.updateActiveViewBounds(managed);
+      this.updateActiveViewBounds(managed, false);
       this.broadcastState(managed);
     });
     win.on('enter-full-screen', () => {
-      this.updateActiveViewBounds(managed);
+      this.updateActiveViewBounds(managed, false);
       this.broadcastState(managed);
     });
     win.on('leave-full-screen', () => {
       managed.htmlFullScreen = false;
-      this.updateActiveViewBounds(managed);
+      this.updateActiveViewBounds(managed, false);
       this.broadcastState(managed);
     });
 
     win.on('closed', () => {
+      if (managed.hudAnimTimer) {
+        clearInterval(managed.hudAnimTimer);
+        managed.hudAnimTimer = null;
+      }
       for (const t of managed.tabs) {
         this.webContentsToWindow.delete(t.view.webContents.id);
         try {
@@ -469,6 +484,9 @@ export class BrowserWindowManager {
       discordRpcStatus: this.discordRpc
         ? this.discordRpc.getStatus()
         : { connected: false, active: false },
+      updateStatus: this.appUpdater
+        ? this.appUpdater.getStatus()
+        : { phase: 'idle', currentVersion: app.getVersion() || '1.2.0' },
     };
   }
 
@@ -495,11 +513,13 @@ export class BrowserWindowManager {
   }
 
   setLayout(mw: ManagedWindow, layout: LayoutStatePayload): void {
+    const hudChanged =
+      mw.layout.hudVisible !== layout.hudVisible || mw.layout.findBarOpen !== layout.findBarOpen;
     mw.layout = { ...layout };
-    this.updateActiveViewBounds(mw);
+    this.updateActiveViewBounds(mw, hudChanged && !layout.modalOpen);
   }
 
-  updateActiveViewBounds(mw: ManagedWindow): void {
+  private applyViewBoundsWithTop(mw: ManagedWindow, topInset: number): void {
     if (mw.win.isDestroyed()) return;
     const [width, height] = mw.win.getContentSize();
     const activeTab = mw.tabs.find((t) => t.id === mw.activeTabId);
@@ -519,26 +539,76 @@ export class BrowserWindowManager {
         continue;
       }
 
-      const settings = this.store.getSettings(this.store.getActiveAccount().id);
-      const hudShown = mw.layout.hudVisible || settings.hudPinned;
-      const topInset =
-        (hudShown ? EXPANDED_TOP_HEIGHT : COLLAPSED_TOP_HEIGHT) +
-        (mw.layout.findBarOpen ? FIND_BAR_HEIGHT : 0);
       const bottomInset = mw.layout.downloadDockVisible ? DOWNLOAD_DOCK_HEIGHT : 0;
-
-      // Leave a subtle 5px edge margin when windowed so Windows native 8-way resize handles
-      // are never swallowed by the child WebContentsView HWND.
       const edgeInset = isMax ? 0 : 5;
       const bottomEdgeInset = isMax || mw.layout.downloadDockVisible ? 0 : 5;
+      const y = Math.round(topInset);
 
       tab.view.setBounds({
         x: edgeInset,
-        y: topInset,
+        y,
         width: Math.max(200, width - edgeInset * 2),
-        height: Math.max(120, height - topInset - bottomInset - bottomEdgeInset),
+        height: Math.max(120, height - y - bottomInset - bottomEdgeInset),
       });
       tab.view.setVisible(true);
     }
+  }
+
+  updateActiveViewBounds(mw: ManagedWindow, animate = false): void {
+    if (mw.win.isDestroyed()) return;
+    const settings = this.store.getSettings(this.store.getActiveAccount().id);
+    const hudShown = mw.layout.hudVisible || settings.hudPinned;
+    const targetTop =
+      (hudShown ? EXPANDED_TOP_HEIGHT : COLLAPSED_TOP_HEIGHT) +
+      (mw.layout.findBarOpen ? FIND_BAR_HEIGHT : 0);
+
+    if (mw.hudAnimTimer) {
+      clearInterval(mw.hudAnimTimer);
+      mw.hudAnimTimer = null;
+    }
+
+    const activeTab = mw.tabs.find((t) => t.id === mw.activeTabId);
+    const canAnimate =
+      animate &&
+      activeTab &&
+      !activeTab.info.isHome &&
+      !mw.layout.modalOpen &&
+      !mw.win.isFullScreen() &&
+      !mw.htmlFullScreen &&
+      Math.abs(mw.currentTopInset - targetTop) > 1;
+
+    if (!canAnimate) {
+      mw.currentTopInset = targetTop;
+      this.applyViewBoundsWithTop(mw, targetTop);
+      return;
+    }
+
+    // Smooth 60fps easeOutCubic slide synced with TopHud CSS transition (220ms)
+    const startTop = mw.currentTopInset;
+    const delta = targetTop - startTop;
+    const durationMs = 220;
+    const startedAt = Date.now();
+
+    mw.hudAnimTimer = setInterval(() => {
+      if (mw.win.isDestroyed()) {
+        if (mw.hudAnimTimer) clearInterval(mw.hudAnimTimer);
+        mw.hudAnimTimer = null;
+        return;
+      }
+      const elapsed = Date.now() - startedAt;
+      const t = Math.min(1, elapsed / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const nextTop = startTop + delta * eased;
+      mw.currentTopInset = nextTop;
+      this.applyViewBoundsWithTop(mw, nextTop);
+
+      if (t >= 1) {
+        if (mw.hudAnimTimer) clearInterval(mw.hudAnimTimer);
+        mw.hudAnimTimer = null;
+        mw.currentTopInset = targetTop;
+        this.applyViewBoundsWithTop(mw, targetTop);
+      }
+    }, 16);
   }
 
   // ===== Tab Lifecycle =====

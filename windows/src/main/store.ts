@@ -75,6 +75,9 @@ const DEFAULT_SETTINGS: BrowserSettings = {
   hudPinned: false,
   downloadDockVisible: true,
   customAdBlockDomains: [],
+  hasCompletedOnboarding: false,
+  autoCheckUpdates: true,
+  githubUpdateToken: '',
 };
 
 function createDefaultWorkspaces(): WorkspaceProfile[] {

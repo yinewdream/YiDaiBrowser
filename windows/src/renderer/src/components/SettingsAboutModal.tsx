@@ -1,20 +1,25 @@
 import React, { useState } from 'react';
 import {
+  ArrowDownToLine,
   Info,
   Keyboard,
   Moon,
+  PlayCircle,
   Shield,
   Sliders,
   Sun,
   X,
 } from 'lucide-react';
-import { BrowserSettings, ImageSearchEngine, SearchEngine } from '@shared/types';
+import { BrowserSettings, ImageSearchEngine, SearchEngine, UpdateStatus } from '@shared/types';
 
 interface SettingsAboutModalProps {
   initialTab?: 'general' | 'shortcuts' | 'about';
   settings: BrowserSettings;
+  updateStatus: UpdateStatus;
   isLight: boolean;
   onUpdateSettings: (partial: Partial<BrowserSettings>) => Promise<void>;
+  onOpenUpdateModal: () => void;
+  onReplayOnboarding: () => void;
   onClose: () => void;
 }
 
@@ -40,8 +45,11 @@ const SHORTCUTS: Array<{ keys: string; desc: string }> = [
 export const SettingsAboutModal: React.FC<SettingsAboutModalProps> = ({
   initialTab = 'general',
   settings,
+  updateStatus,
   isLight,
   onUpdateSettings,
+  onOpenUpdateModal,
+  onReplayOnboarding,
   onClose,
 }) => {
   const [tab, setTab] = useState<'general' | 'shortcuts' | 'about'>(initialTab);
@@ -176,6 +184,38 @@ export const SettingsAboutModal: React.FC<SettingsAboutModalProps> = ({
                     className="w-4 h-4 accent-sky-500"
                   />
                 </label>
+
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <div>
+                    <div className="font-semibold">啟動時自動檢查新版本</div>
+                    <div className="opacity-60">偵測到新版時可直接在應用內下載並重啟更新</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.autoCheckUpdates !== false}
+                    onChange={(e) =>
+                      void onUpdateSettings({ autoCheckUpdates: e.target.checked })
+                    }
+                    className="w-4 h-4 accent-emerald-500"
+                  />
+                </label>
+
+                <div className="pt-2 border-t border-current/10 flex flex-wrap gap-2">
+                  <button
+                    onClick={onReplayOnboarding}
+                    className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-sky-500/15 text-sky-400 hover:bg-sky-500/25 font-semibold transition"
+                  >
+                    <PlayCircle className="w-4 h-4" />
+                    重新播放新手動畫導覽
+                  </button>
+                  <button
+                    onClick={onOpenUpdateModal}
+                    className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 font-semibold transition"
+                  >
+                    <ArrowDownToLine className="w-4 h-4" />
+                    檢查應用內更新
+                  </button>
+                </div>
               </div>
 
               {/* Search & AdBlock */}
@@ -299,10 +339,28 @@ export const SettingsAboutModal: React.FC<SettingsAboutModalProps> = ({
                 <div className="text-base font-bold opacity-75">揖代虛界</div>
               </div>
               <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-sky-500/15 text-sky-400 border border-sky-400/30 font-semibold">
-                版本 v1.1.0 ・ Chromium 核心
+                版本 v{updateStatus.currentVersion || '1.2.0'} ・ Chromium 核心
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={onOpenUpdateModal}
+                  className="inline-flex items-center gap-1.5 px-4 h-9 rounded-xl bg-gradient-to-r from-emerald-500 to-sky-500 text-white font-bold shadow-md hover:opacity-95 transition"
+                >
+                  <ArrowDownToLine className="w-4 h-4" />
+                  {updateStatus.phase === 'available'
+                    ? `更新至 v${updateStatus.latestVersion}`
+                    : '檢查新版本'}
+                </button>
+                <button
+                  onClick={onReplayOnboarding}
+                  className="inline-flex items-center gap-1.5 px-4 h-9 rounded-xl bg-white/10 hover:bg-white/20 font-semibold transition"
+                >
+                  <PlayCircle className="w-4 h-4" />
+                  重看新手教學
+                </button>
               </div>
               <p className="max-w-md opacity-75 leading-relaxed">
-                由 <strong>小揖資訊服務</strong> 打造的次世代 Windows 桌面瀏覽器。主打沉浸式無干擾介面、忍者模式無痕隔離、內建廣告過濾、一鍵清除瀏覽紀錄、智慧常用首頁與以圖搜圖，以及常駐可拖拉下載列。
+                由 <strong>小揖資訊服務</strong> 打造的次世代 Windows 桌面瀏覽器。主打絲滑動畫沉浸介面、忍者模式無痕隔離、內建廣告過濾、一鍵清除瀏覽紀錄、智慧常用首頁與以圖搜圖、情境設定檔、常駐可拖拉下載列，以及應用內自動更新。
               </p>
               <div className="pt-3 text-[11px] opacity-50">
                 Copyright © 2026 小揖資訊服務 All Rights Reserved.

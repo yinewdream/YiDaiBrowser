@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
   Bookmark,
@@ -105,30 +106,6 @@ export const TopHud: React.FC<TopHudProps> = ({
     void window.yidai.tabs.navigate(activeTab.id, urlValue);
   };
 
-  // Collapsed 6px razor-thin sensor strip when browsing webpages cleanly
-  if (!showFullHud) {
-    return (
-      <div
-        onMouseEnter={onHoverEnter}
-        onClick={onHoverEnter}
-        className={`h-[6px] w-full flex items-center justify-center cursor-pointer transition-colors relative z-40 ${
-          snapshot.isNinja
-            ? 'bg-[#090612]'
-            : isLight
-              ? 'bg-[#eef1f8]'
-              : 'bg-[#07090f]'
-        }`}
-        title="移至此處或按 Ctrl+L 顯示控制列"
-      >
-        <div
-          className={`h-[3px] w-16 rounded-full opacity-75 hover:opacity-100 hover:w-24 transition-all ${
-            snapshot.isNinja ? 'yidai-ninja-line' : 'yidai-prism-line'
-          }`}
-        />
-      </div>
-    );
-  }
-
   const shellBg = snapshot.isNinja
     ? 'bg-[#0c0716]/95 border-purple-500/25 text-slate-100'
     : isLight
@@ -154,15 +131,49 @@ export const TopHud: React.FC<TopHudProps> = ({
       : 'text-slate-300 hover:text-white hover:bg-white/10';
 
   const savedListsCount = snapshot.toolsList.length + snapshot.readLaterList.length;
+  const hasUpdateBadge =
+    snapshot.updateStatus.phase === 'available' ||
+    snapshot.updateStatus.phase === 'downloading' ||
+    snapshot.updateStatus.phase === 'downloaded';
 
   return (
-    <header
+    <div
       onMouseEnter={onHoverEnter}
       onMouseLeave={() => {
         if (!isEditingUrl) onHoverLeave();
       }}
-      className={`h-[92px] w-full flex flex-col border-b backdrop-blur-xl transition-all z-40 ${shellBg}`}
+      style={{ height: showFullHud ? 92 : 6 }}
+      className={`relative w-full z-40 overflow-hidden shrink-0 transition-[height] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        snapshot.isNinja
+          ? 'bg-[#090612]'
+          : isLight
+            ? 'bg-[#eef1f8]'
+            : 'bg-[#07090f]'
+      }`}
     >
+      {/* Collapsed 6px Luminous Hover Sensor Strip (fades out gracefully as HUD glides down) */}
+      <div
+        onClick={onHoverEnter}
+        className={`absolute top-0 inset-x-0 h-[6px] flex items-center justify-center cursor-pointer transition-opacity duration-200 z-20 ${
+          showFullHud ? 'opacity-0 pointer-events-none' : 'opacity-100'
+        }`}
+        title="移至此處或按 Ctrl+L 滑出控制列"
+      >
+        <div
+          className={`h-[3px] w-16 rounded-full opacity-80 hover:opacity-100 hover:w-28 transition-all duration-200 ${
+            snapshot.isNinja ? 'yidai-ninja-line' : 'yidai-prism-line'
+          }`}
+        />
+      </div>
+
+      {/* Full 92px Glassmorphic HUD (glides in/out with spring easing) */}
+      <header
+        className={`absolute top-0 inset-x-0 h-[92px] w-full flex flex-col border-b backdrop-blur-xl transition-all duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${shellBg} ${
+          showFullHud
+            ? 'translate-y-0 opacity-100'
+            : '-translate-y-[84px] opacity-0 pointer-events-none'
+        }`}
+      >
       {/* Row 1: Tabs & True Draggable Window Titlebar (38px) */}
       {/* Top 3px is left clear of drag so top-edge window resize works cleanly on Windows */}
       <div className="h-[38px] flex items-center px-2 pt-[2px] gap-1.5 app-drag">
@@ -594,11 +605,29 @@ export const TopHud: React.FC<TopHudProps> = ({
             )}
           </button>
 
+          {/* In-App Update Available Pill */}
+          {hasUpdateBadge && (
+            <button
+              onClick={() => onOpenModal('update')}
+              className="inline-flex items-center gap-1 px-2.5 h-[32px] rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-emerald-300 text-xs font-bold animate-pulse transition"
+              title="發現新版本，點擊立即應用內更新"
+            >
+              <ArrowDownToLine className="w-3.5 h-3.5" />
+              <span>
+                {snapshot.updateStatus.phase === 'downloaded'
+                  ? '重啟更新'
+                  : snapshot.updateStatus.phase === 'downloading'
+                    ? `${snapshot.updateStatus.percent || 0}%`
+                    : '有新版'}
+              </span>
+            </button>
+          )}
+
           {/* Settings */}
           <button
             onClick={() => onOpenModal('settings')}
             className={`p-2 rounded-xl transition ${iconBtn}`}
-            title="瀏覽器設定與快捷鍵"
+            title="瀏覽器設定、教學與更新"
           >
             <Settings className="w-4 h-4" />
           </button>
@@ -634,5 +663,6 @@ export const TopHud: React.FC<TopHudProps> = ({
         </div>
       </div>
     </header>
+    </div>
   );
 };

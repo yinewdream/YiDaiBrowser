@@ -129,6 +129,38 @@ export interface BrowserSettings {
   hudPinned: boolean;
   downloadDockVisible: boolean;
   customAdBlockDomains: string[];
+  hasCompletedOnboarding?: boolean;
+  autoCheckUpdates?: boolean;
+  githubUpdateToken?: string;
+}
+
+export type UpdatePhase =
+  | 'idle'
+  | 'checking'
+  | 'up-to-date'
+  | 'available'
+  | 'downloading'
+  | 'downloaded'
+  | 'error';
+
+export interface UpdateStatus {
+  phase: UpdatePhase;
+  currentVersion: string;
+  latestVersion?: string;
+  releaseTitle?: string;
+  releaseNotes?: string;
+  releaseUrl?: string;
+  downloadUrl?: string;
+  assetName?: string;
+  assetSize?: number;
+  downloadedBytes?: number;
+  totalBytes?: number;
+  percent?: number;
+  speedBytesPerSec?: number;
+  downloadedFilePath?: string;
+  error?: string;
+  requiresAuth?: boolean;
+  checkedAt?: number;
 }
 
 export interface TabInfo {
@@ -216,6 +248,7 @@ export interface WindowSnapshot {
   homeCustomization: HomeCustomization;
   discordRpcConfig: DiscordRpcConfig;
   discordRpcStatus: DiscordRpcStatus;
+  updateStatus: UpdateStatus;
 }
 
 export interface ToastMessage {
@@ -234,7 +267,9 @@ export type ModalKind =
   | 'about'
   | 'image-search'
   | 'home-settings'
-  | 'discord-rpc';
+  | 'discord-rpc'
+  | 'update'
+  | 'onboarding';
 
 export interface UIEventPayload {
   type:
@@ -338,6 +373,14 @@ export interface YidaiAPI {
   };
   settings: {
     update: (partial: Partial<BrowserSettings>) => Promise<BrowserSettings>;
+  };
+  updater: {
+    getStatus: () => Promise<UpdateStatus>;
+    check: (silent?: boolean) => Promise<UpdateStatus>;
+    download: () => Promise<UpdateStatus>;
+    cancelDownload: () => Promise<void>;
+    installAndRestart: () => Promise<{ ok: boolean; error?: string }>;
+    openReleasePage: () => Promise<void>;
   };
   accounts: {
     list: () => Promise<{ activeAccount: UserAccount; accounts: UserAccount[] }>;
