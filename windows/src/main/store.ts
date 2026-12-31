@@ -13,10 +13,24 @@ import {
   OAuthConfigPublic,
   OAuthConfigUpdate,
   SavedLinkEntry,
+  SavedPasswordPublic,
   TopSiteEntry,
   UserAccount,
   WorkspaceProfile,
 } from '../shared/types';
+
+interface StoredPasswordRecord {
+  id: string;
+  origin: string;
+  url: string;
+  siteTitle: string;
+  username: string;
+  passwordEnc?: string;
+  passwordAes?: string;
+  passwordPlain?: string;
+  createdAt: number;
+  updatedAt: number;
+}
 
 interface StoredAccount extends UserAccount {
   passwordHash?: string;
@@ -63,6 +77,8 @@ interface ProfileData {
   homeCustomization: HomeCustomization;
   discordRpcConfig: DiscordRpcConfig;
   downloads: DownloadItemInfo[];
+  savedPasswords: StoredPasswordRecord[];
+  neverSavePasswordOrigins: string[];
 }
 
 export const GUEST_ACCOUNT_ID = 'guest';
@@ -80,6 +96,9 @@ const DEFAULT_SETTINGS: BrowserSettings = {
   hasCompletedOnboarding: false,
   autoCheckUpdates: true,
   githubUpdateToken: '',
+  savePasswordsEnabled: true,
+  autoFillPasswords: true,
+  passkeyBlockMode: 'conditional',
 };
 
 function createDefaultWorkspaces(): WorkspaceProfile[] {
@@ -475,6 +494,8 @@ export class DataStore {
         clientId: this.getOAuthSecrets().discordClientId,
       },
       downloads: [],
+      savedPasswords: [],
+      neverSavePasswordOrigins: [],
     };
     const loaded = this.readJsonSafe<Partial<ProfileData>>(this.getProfilePath(accountId), fallback);
 
@@ -526,6 +547,10 @@ export class DataStore {
         ...(loaded.discordRpcConfig || {}),
       },
       downloads: Array.isArray(loaded.downloads) ? loaded.downloads : [],
+      savedPasswords: Array.isArray(loaded.savedPasswords) ? loaded.savedPasswords : [],
+      neverSavePasswordOrigins: Array.isArray(loaded.neverSavePasswordOrigins)
+        ? loaded.neverSavePasswordOrigins
+        : [],
     };
     this.profileCache.set(accountId, merged);
     return merged;
@@ -1218,5 +1243,247 @@ export class DataStore {
       (d) => d.state === 'progressing' || d.state === 'paused'
     );
     this.saveProfile(accountId);
+  }
+
+  getBaseDir(): string {
+    return this.baseDir;
+  }
+
+  // ===== Encrypted Password Vault (OS safeStorage + AES-256-GCM fallback) =====
+
+  private getOrCreateVaultKey(): Buffer {
+    const keyPath = path.join(this.baseDir, 'vault.key');
+    if (fs.existsSync(keyPath)) {
+      const hex = fs.readFileSync(keyPath, 'utf-8').trim();
+      if (hex.length === 64) return Buffer.from(hex, 'hex');
+    }
+    const key = crypto.randomBytes(32);
+    fs.writeFileSync(keyPath, key.toString('hex'), { encoding: 'utf-8', mode: 0o600 });
+    return key;
+  }
+
+  private encryptVaultPassword(plain: string): {
+    passwordEnc?: string;
+    passwordAes?: string;
+  } {
+    try {
+      if (safeStorage && safeStorage.isEncryptionAvailable()) {
+        return { passwordEnc: safeStorage.encryptString(plain).toString('base64') };
+      }
+    } catch {
+      // Fall through to AES-256-GCM
+    }
+    const key = this.getOrCreateVaultKey();
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const enc = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return {
+      passwordAes: Buffer.concat([iv, tag, enc]).toString('base64'),
+    };
+  }
+
+  private decryptVaultPassword(rec: StoredPasswordRecord): string {
+    if (rec.passwordEnc) {
+      try {
+        if (safeStorage && safeStorage.isEncryptionAvailable()) {
+          return safeStorage.decryptString(Buffer.from(rec.passwordEnc, 'base64'));
+        }
+      } catch {
+        // ignore
+      }
+    }
+    if (rec.passwordAes) {
+      try {
+        const raw = Buffer.from(rec.passwordAes, 'base64');
+        const iv = raw.subarray(0, 12);
+        const tag = raw.subarray(12, 28);
+        const enc = raw.subarray(28);
+        const key = this.getOrCreateVaultKey();
+        const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+        decipher.setAuthTag(tag);
+        return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
+      } catch {
+        // ignore
+      }
+    }
+    return rec.passwordPlain || '';
+  }
+
+  private toPublicPassword(rec: StoredPasswordRecord): SavedPasswordPublic {
+    return {
+      id: rec.id,
+      origin: rec.origin,
+      url: rec.url,
+      siteTitle: rec.siteTitle,
+      username: rec.username,
+      createdAt: rec.createdAt,
+      updatedAt: rec.updatedAt,
+    };
+  }
+
+  private normalizeOrigin(raw: string): string {
+    try {
+      const u = new URL(raw.includes('://') ? raw : `https://${raw}`);
+      return u.origin.toLowerCase();
+    } catch {
+      return raw.trim().toLowerCase();
+    }
+  }
+
+  listSavedPasswords(accountId: string, query?: string): SavedPasswordPublic[] {
+    const list = this.getProfile(accountId).savedPasswords;
+    const q = (query || '').trim().toLowerCase();
+    const filtered = q
+      ? list.filter(
+          (p) =>
+            p.origin.toLowerCase().includes(q) ||
+            p.siteTitle.toLowerCase().includes(q) ||
+            p.username.toLowerCase().includes(q)
+        )
+      : list;
+    return filtered.map((p) => this.toPublicPassword(p));
+  }
+
+  getSavedPasswordsCount(accountId: string): number {
+    return this.getProfile(accountId).savedPasswords.length;
+  }
+
+  getSavedPasswordsForOriginPublic(accountId: string, rawUrlOrOrigin: string): SavedPasswordPublic[] {
+    if (!rawUrlOrOrigin || !/^https?:\/\//i.test(rawUrlOrOrigin)) return [];
+    const origin = this.normalizeOrigin(rawUrlOrOrigin);
+    return this.getProfile(accountId)
+      .savedPasswords.filter((p) => p.origin === origin)
+      .map((p) => this.toPublicPassword(p));
+  }
+
+  getCredentialsForOrigin(
+    accountId: string,
+    rawOrigin: string
+  ): Array<{ id: string; username: string; password: string }> {
+    const origin = this.normalizeOrigin(rawOrigin);
+    return this.getProfile(accountId)
+      .savedPasswords.filter((p) => p.origin === origin)
+      .map((p) => ({
+        id: p.id,
+        username: p.username,
+        password: this.decryptVaultPassword(p),
+      }))
+      .filter((c) => Boolean(c.password));
+  }
+
+  revealSavedPassword(accountId: string, id: string): { ok: boolean; password?: string } {
+    const rec = this.getProfile(accountId).savedPasswords.find((p) => p.id === id);
+    if (!rec) return { ok: false };
+    return { ok: true, password: this.decryptVaultPassword(rec) };
+  }
+
+  findExistingPasswordMatch(
+    accountId: string,
+    rawOrigin: string,
+    username: string
+  ): { id: string; password: string } | null {
+    const origin = this.normalizeOrigin(rawOrigin);
+    const cleanUser = username.trim().toLowerCase();
+    const rec = this.getProfile(accountId).savedPasswords.find(
+      (p) => p.origin === origin && p.username.trim().toLowerCase() === cleanUser
+    );
+    if (!rec) return null;
+    return { id: rec.id, password: this.decryptVaultPassword(rec) };
+  }
+
+  savePassword(
+    accountId: string,
+    payload: {
+      id?: string;
+      origin: string;
+      url: string;
+      siteTitle: string;
+      username: string;
+      password: string;
+    }
+  ): SavedPasswordPublic {
+    const profile = this.getProfile(accountId);
+    const origin = this.normalizeOrigin(payload.origin || payload.url);
+    const now = Date.now();
+    const encrypted = this.encryptVaultPassword(payload.password);
+
+    const existingIdx = payload.id
+      ? profile.savedPasswords.findIndex((p) => p.id === payload.id)
+      : profile.savedPasswords.findIndex(
+          (p) =>
+            p.origin === origin &&
+            p.username.trim().toLowerCase() === payload.username.trim().toLowerCase()
+        );
+
+    let saved: StoredPasswordRecord;
+    if (existingIdx >= 0) {
+      const prev = profile.savedPasswords[existingIdx];
+      saved = {
+        ...prev,
+        origin,
+        url: payload.url || prev.url || origin,
+        siteTitle: payload.siteTitle || prev.siteTitle || origin,
+        username: payload.username.trim(),
+        passwordEnc: encrypted.passwordEnc,
+        passwordAes: encrypted.passwordAes,
+        passwordPlain: undefined,
+        updatedAt: now,
+      };
+      profile.savedPasswords.splice(existingIdx, 1);
+      profile.savedPasswords.unshift(saved);
+    } else {
+      saved = {
+        id: crypto.randomUUID(),
+        origin,
+        url: payload.url || origin,
+        siteTitle: payload.siteTitle || origin,
+        username: payload.username.trim(),
+        passwordEnc: encrypted.passwordEnc,
+        passwordAes: encrypted.passwordAes,
+        createdAt: now,
+        updatedAt: now,
+      };
+      profile.savedPasswords.unshift(saved);
+    }
+
+    // If user explicitly saves a password for an origin, remove it from never-save list
+    profile.neverSavePasswordOrigins = profile.neverSavePasswordOrigins.filter((o) => o !== origin);
+    this.saveProfile(accountId);
+    return this.toPublicPassword(saved);
+  }
+
+  removeSavedPassword(accountId: string, id: string): SavedPasswordPublic[] {
+    const profile = this.getProfile(accountId);
+    profile.savedPasswords = profile.savedPasswords.filter((p) => p.id !== id);
+    this.saveProfile(accountId);
+    return this.listSavedPasswords(accountId);
+  }
+
+  listNeverSavePasswordOrigins(accountId: string): string[] {
+    return [...this.getProfile(accountId).neverSavePasswordOrigins];
+  }
+
+  isNeverSavePasswordOrigin(accountId: string, rawOrigin: string): boolean {
+    const origin = this.normalizeOrigin(rawOrigin);
+    return this.getProfile(accountId).neverSavePasswordOrigins.includes(origin);
+  }
+
+  addNeverSavePasswordOrigin(accountId: string, rawOrigin: string): string[] {
+    const profile = this.getProfile(accountId);
+    const origin = this.normalizeOrigin(rawOrigin);
+    if (origin && !profile.neverSavePasswordOrigins.includes(origin)) {
+      profile.neverSavePasswordOrigins.unshift(origin);
+      this.saveProfile(accountId);
+    }
+    return [...profile.neverSavePasswordOrigins];
+  }
+
+  removeNeverSavePasswordOrigin(accountId: string, rawOrigin: string): string[] {
+    const profile = this.getProfile(accountId);
+    const origin = this.normalizeOrigin(rawOrigin);
+    profile.neverSavePasswordOrigins = profile.neverSavePasswordOrigins.filter((o) => o !== origin);
+    this.saveProfile(accountId);
+    return [...profile.neverSavePasswordOrigins];
   }
 }

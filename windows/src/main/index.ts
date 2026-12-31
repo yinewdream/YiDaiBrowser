@@ -6,6 +6,7 @@ import dotenv from 'dotenv';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol } from 'electron';
 import { DataStore } from './store';
 import { DiscordRpcManager } from './discordRpc';
+import { ChromeExtensionManager } from './extensions';
 import { OAuthManager } from './oauth';
 import { AppUpdater } from './updater';
 import { BrowserWindowManager } from './windowManager';
@@ -23,6 +24,12 @@ import {
 dotenv.config({ path: path.join(process.cwd(), '.env') });
 
 app.setName('YiDai Browser');
+
+// Prevent Chromium's native C++ WebAuthn Conditional UI from triggering Windows Hello "使用金鑰登入" popups on password inputs!
+app.commandLine.appendSwitch(
+  'disable-features',
+  'WebAuthenticationConditionalUI,WebAuthenticationPasskeyUpgrade'
+);
 
 // Register custom local media protocol for streaming imported MP3s & background images smoothly
 protocol.registerSchemesAsPrivileged([
@@ -47,6 +54,7 @@ let store: DataStore;
 let oauthManager: OAuthManager;
 let discordRpc: DiscordRpcManager;
 let appUpdater: AppUpdater;
+let extensionManager: ChromeExtensionManager;
 let windowManager: BrowserWindowManager;
 
 function copyMediaToStore(srcPath: string, prefix: string): { filePath: string; mediaUrl: string } {
@@ -489,6 +497,184 @@ function registerIpcHandlers(): void {
   ipcMain.handle('image-search:pick', (event, engine?: ImageSearchEngine) => {
     return windowManager.pickImageAndSearch(getMW(event), engine);
   });
+
+  // ===== Webpage Preload IPC (Passkey Shield & Password Auto-Fill / Save) =====
+  ipcMain.on('yidai-web:get-page-policy', (event) => {
+    const found = windowManager.getManagedWindowByTabWebContentsId(event.sender.id);
+    const isNinja = Boolean(found?.mw.isNinja);
+    const settings = store.getSettings(store.getActiveAccount().id);
+    event.returnValue = {
+      isNinja,
+      passkeyBlockMode: settings.passkeyBlockMode || 'conditional',
+      savePasswordsEnabled: !isNinja && settings.savePasswordsEnabled !== false,
+      autoFillPasswords: !isNinja && settings.autoFillPasswords !== false,
+    };
+  });
+
+  ipcMain.handle('yidai-web:get-credentials', (event, origin: string) => {
+    const found = windowManager.getManagedWindowByTabWebContentsId(event.sender.id);
+    if (!found || found.mw.isNinja) return [];
+    const accountId = store.getActiveAccount().id;
+    const settings = store.getSettings(accountId);
+    if (settings.autoFillPasswords === false) return [];
+    return store.getCredentialsForOrigin(accountId, origin);
+  });
+
+  ipcMain.on(
+    'yidai-web:password-submitted',
+    (
+      event,
+      payload: { origin: string; url: string; siteTitle: string; username: string; password: string }
+    ) => {
+      const found = windowManager.getManagedWindowByTabWebContentsId(event.sender.id);
+      if (!found || found.mw.isNinja) return;
+      const accountId = store.getActiveAccount().id;
+      const settings = store.getSettings(accountId);
+      if (settings.savePasswordsEnabled === false) return;
+      if (!payload?.origin || !payload?.password) return;
+      if (store.isNeverSavePasswordOrigin(accountId, payload.origin)) return;
+
+      const existing = store.findExistingPasswordMatch(
+        accountId,
+        payload.origin,
+        payload.username || ''
+      );
+      if (existing && existing.password === payload.password) {
+        return; // Already saved with exact same password
+      }
+
+      windowManager.sendUIEvent(found.mw, {
+        type: 'password-prompt',
+        passwordPrompt: {
+          origin: payload.origin,
+          url: payload.url || payload.origin,
+          siteTitle: payload.siteTitle || payload.origin,
+          username: (payload.username || '').trim(),
+          password: payload.password,
+          isUpdate: Boolean(existing),
+          existingId: existing?.id,
+        },
+      });
+    }
+  );
+
+  // ===== Password Vault Management =====
+  ipcMain.handle('passwords:list', (_event, query?: string) => {
+    return store.listSavedPasswords(store.getActiveAccount().id, query);
+  });
+  ipcMain.handle('passwords:reveal', (_event, id: string) => {
+    return store.revealSavedPassword(store.getActiveAccount().id, id);
+  });
+  ipcMain.handle(
+    'passwords:save',
+    (
+      _event,
+      payload: {
+        id?: string;
+        origin: string;
+        url: string;
+        siteTitle: string;
+        username: string;
+        password: string;
+      }
+    ) => {
+      const saved = store.savePassword(store.getActiveAccount().id, payload);
+      windowManager.broadcastAllNormalWindows();
+      return saved;
+    }
+  );
+  ipcMain.handle('passwords:remove', (_event, id: string) => {
+    const list = store.removeSavedPassword(store.getActiveAccount().id, id);
+    windowManager.broadcastAllNormalWindows();
+    return list;
+  });
+  ipcMain.handle('passwords:never-list', () => {
+    return store.listNeverSavePasswordOrigins(store.getActiveAccount().id);
+  });
+  ipcMain.handle('passwords:never-add', (_event, origin: string) => {
+    return store.addNeverSavePasswordOrigin(store.getActiveAccount().id, origin);
+  });
+  ipcMain.handle('passwords:never-remove', (_event, origin: string) => {
+    return store.removeNeverSavePasswordOrigin(store.getActiveAccount().id, origin);
+  });
+  ipcMain.handle('passwords:fill-active', (event, id: string) => {
+    return windowManager.fillCredentialInActiveTab(getMW(event), id);
+  });
+
+  // ===== Google Chrome Extensions =====
+  ipcMain.handle('extensions:list', () => {
+    return extensionManager.listExtensions();
+  });
+  ipcMain.handle('extensions:install-webstore', async (_event, urlOrId: string) => {
+    const res = await extensionManager.installFromWebStore(
+      urlOrId,
+      windowManager.getActiveNormalSessions()
+    );
+    windowManager.broadcastAllWindows();
+    return res;
+  });
+  ipcMain.handle('extensions:install-file', async (event) => {
+    const mw = getMW(event);
+    const pick = await dialog.showOpenDialog(mw.win, {
+      title: '選擇 Chrome 插件安裝檔（.crx / .zip）',
+      properties: ['openFile'],
+      filters: [{ name: 'Chrome 插件檔案', extensions: ['crx', 'zip'] }],
+    });
+    if (pick.canceled || pick.filePaths.length === 0) {
+      return { ok: false, canceled: true };
+    }
+    const res = await extensionManager.installFromArchiveFile(
+      pick.filePaths[0],
+      windowManager.getActiveNormalSessions()
+    );
+    windowManager.broadcastAllWindows();
+    return res;
+  });
+  ipcMain.handle('extensions:install-folder', async (event) => {
+    const mw = getMW(event);
+    const pick = await dialog.showOpenDialog(mw.win, {
+      title: '選擇已解壓縮的 Chrome 插件資料夾（含 manifest.json）',
+      properties: ['openDirectory'],
+    });
+    if (pick.canceled || pick.filePaths.length === 0) {
+      return { ok: false, canceled: true };
+    }
+    const res = await extensionManager.installFromFolder(
+      pick.filePaths[0],
+      windowManager.getActiveNormalSessions()
+    );
+    windowManager.broadcastAllWindows();
+    return res;
+  });
+  ipcMain.handle('extensions:toggle', async (_event, id: string, enabled: boolean) => {
+    const res = await extensionManager.toggleEnabled(
+      id,
+      enabled,
+      windowManager.getActiveNormalSessions()
+    );
+    windowManager.broadcastAllWindows();
+    return res;
+  });
+  ipcMain.handle('extensions:remove', (_event, id: string) => {
+    const res = extensionManager.removeExtension(id, windowManager.getActiveNormalSessions());
+    windowManager.broadcastAllWindows();
+    return res;
+  });
+  ipcMain.handle('extensions:open-popup', (event, id: string) => {
+    const mw = getMW(event);
+    return extensionManager.openPopup(id, mw.win, mw.session, (url) => {
+      windowManager.createTab(mw, url, true);
+    });
+  });
+  ipcMain.handle('extensions:open-options', (event, id: string) => {
+    const mw = getMW(event);
+    const res = extensionManager.getOptionsUrl(id);
+    if (res.ok && res.url) {
+      windowManager.createTab(mw, res.url, true);
+      return { ok: true };
+    }
+    return { ok: false, error: res.error };
+  });
 }
 
 app.whenReady().then(() => {
@@ -508,7 +694,8 @@ app.whenReady().then(() => {
     const acc = store.getActiveAccount();
     return store.getSettings(acc.id).githubUpdateToken || process.env.YIDAI_UPDATE_TOKEN || '';
   });
-  windowManager = new BrowserWindowManager(store, discordRpc, appUpdater);
+  extensionManager = new ChromeExtensionManager(store.getBaseDir());
+  windowManager = new BrowserWindowManager(store, discordRpc, appUpdater, extensionManager);
 
   // Silent background check for updates 6s after launch
   setTimeout(() => {

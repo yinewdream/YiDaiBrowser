@@ -20,6 +20,7 @@ import {
 } from 'electron';
 import { AdBlocker } from './adblock';
 import { DiscordRpcManager } from './discordRpc';
+import { ChromeExtensionManager } from './extensions';
 import { DataStore } from './store';
 import { AppUpdater } from './updater';
 import {
@@ -68,6 +69,7 @@ interface ManagedWindow {
 export const COLLAPSED_TOP_HEIGHT = 6;
 export const EXPANDED_TOP_HEIGHT = 92;
 const FIND_BAR_HEIGHT = 44;
+const PASSWORD_PROMPT_HEIGHT = 54;
 const DOWNLOAD_DOCK_HEIGHT = 46;
 
 export interface HudCursorEvalInput {
@@ -211,7 +213,8 @@ export class BrowserWindowManager {
   constructor(
     private readonly store: DataStore,
     private readonly discordRpc?: DiscordRpcManager,
-    private readonly appUpdater?: AppUpdater
+    private readonly appUpdater?: AppUpdater,
+    private readonly extensionManager?: ChromeExtensionManager
   ) {
     const account = this.store.getActiveAccount();
     const settings = this.store.getSettings(account.id);
@@ -233,6 +236,34 @@ export class BrowserWindowManager {
       return path.join(process.resourcesPath, 'app.asar', 'build', filename);
     }
     return path.join(app.getAppPath(), 'build', filename);
+  }
+
+  getActiveNormalSessions(): Session[] {
+    const set = new Set<Session>();
+    for (const mw of this.windows.values()) {
+      if (!mw.isNinja) set.add(mw.session);
+    }
+    return Array.from(set);
+  }
+
+  getManagedWindowByTabWebContentsId(wcId: number): { mw: ManagedWindow; tabId: string } | undefined {
+    const mapping = this.webContentsToWindow.get(wcId);
+    if (!mapping) return undefined;
+    const mw = this.windows.get(mapping.winId);
+    if (!mw) return undefined;
+    return { mw, tabId: mapping.tabId };
+  }
+
+  fillCredentialInActiveTab(mw: ManagedWindow, credentialId: string): boolean {
+    if (mw.isNinja) return false;
+    const tab = mw.tabs.find((t) => t.id === mw.activeTabId);
+    if (!tab || tab.info.isHome || !tab.info.url.startsWith('http')) return false;
+    const accountId = this.store.getActiveAccount().id;
+    const creds = this.store.getCredentialsForOrigin(accountId, tab.info.url);
+    const matched = creds.find((c) => c.id === credentialId);
+    if (!matched) return false;
+    tab.view.webContents.send('yidai-web:fill-credential', matched);
+    return true;
   }
 
   private getSessionForWindow(isNinja: boolean, windowNonce: string): Session {
@@ -259,6 +290,13 @@ export class BrowserWindowManager {
     });
 
     this.attachDownloadHandler(targetSession, isNinja);
+
+    if (!isNinja && this.extensionManager) {
+      void this.extensionManager.attachToSession(targetSession).then(() => {
+        this.broadcastAllNormalWindows();
+      });
+    }
+
     return targetSession;
   }
 
@@ -565,7 +603,8 @@ export class BrowserWindowManager {
     const topInset =
       COLLAPSED_TOP_HEIGHT +
       (EXPANDED_TOP_HEIGHT - COLLAPSED_TOP_HEIGHT) * mw.hudProgress +
-      (mw.layout.findBarOpen ? FIND_BAR_HEIGHT : 0);
+      (mw.layout.findBarOpen ? FIND_BAR_HEIGHT : 0) +
+      (mw.layout.passwordPromptOpen ? PASSWORD_PROMPT_HEIGHT : 0);
     mw.currentTopInset = topInset;
     this.applyViewBoundsWithTop(mw, topInset);
     mw.win.webContents.send('yidai:hud-progress', mw.hudProgress);
@@ -585,6 +624,11 @@ export class BrowserWindowManager {
     const activeAccount = this.store.getActiveAccount();
     const settings = this.store.getSettings(activeAccount.id);
     const wsState = this.store.getWorkspaces(activeAccount.id);
+    const activeTab = mw.tabs.find((t) => t.id === mw.activeTabId);
+    const currentSitePasswords =
+      !mw.isNinja && activeTab && !activeTab.info.isHome
+        ? this.store.getSavedPasswordsForOriginPublic(activeAccount.id, activeTab.info.url)
+        : [];
     return {
       windowId: mw.id,
       platform: process.platform,
@@ -613,7 +657,10 @@ export class BrowserWindowManager {
         : { connected: false, active: false },
       updateStatus: this.appUpdater
         ? this.appUpdater.getStatus()
-        : { phase: 'idle', currentVersion: app.getVersion() || '1.3.0' },
+        : { phase: 'idle', currentVersion: app.getVersion() || '1.4.0' },
+      savedPasswordsCount: mw.isNinja ? 0 : this.store.getSavedPasswordsCount(activeAccount.id),
+      currentSitePasswords,
+      extensions: this.extensionManager ? this.extensionManager.listExtensions() : [],
     };
   }
 
@@ -695,7 +742,8 @@ export class BrowserWindowManager {
     const topInset =
       COLLAPSED_TOP_HEIGHT +
       (EXPANDED_TOP_HEIGHT - COLLAPSED_TOP_HEIGHT) * mw.hudProgress +
-      (mw.layout.findBarOpen ? FIND_BAR_HEIGHT : 0);
+      (mw.layout.findBarOpen ? FIND_BAR_HEIGHT : 0) +
+      (mw.layout.passwordPromptOpen ? PASSWORD_PROMPT_HEIGHT : 0);
     mw.currentTopInset = topInset;
     this.applyViewBoundsWithTop(mw, topInset);
   }
@@ -713,6 +761,7 @@ export class BrowserWindowManager {
     const view = new WebContentsView({
       webPreferences: {
         session: mw.session,
+        preload: path.join(__dirname, '../preload/webPreload.js'),
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,

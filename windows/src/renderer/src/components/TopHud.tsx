@@ -11,6 +11,7 @@ import {
   Globe,
   History,
   Home,
+  KeyRound,
   Layers,
   Lock,
   Minimize2,
@@ -19,6 +20,7 @@ import {
   Pin,
   PinOff,
   Plus,
+  Puzzle,
   RotateCw,
   Settings,
   Shield,
@@ -50,6 +52,9 @@ interface TopHudProps {
   onOpenNinja: () => void;
   onToggleTool: (tab: TabInfo) => void;
   onToggleReadLater: (tab: TabInfo) => void;
+  onInstallStoreExtension: (url: string) => void;
+  onOpenExtensionPopup: (id: string, name: string) => void;
+  onQuickFillSitePassword: () => void;
 }
 
 export const TopHud: React.FC<TopHudProps> = ({
@@ -68,6 +73,9 @@ export const TopHud: React.FC<TopHudProps> = ({
   onOpenNinja,
   onToggleTool,
   onToggleReadLater,
+  onInstallStoreExtension,
+  onOpenExtensionPopup,
+  onQuickFillSitePassword,
 }) => {
   const activeTab: TabInfo | undefined = snapshot.tabs.find(
     (t) => t.id === snapshot.activeTabId
@@ -444,6 +452,36 @@ export const TopHud: React.FC<TopHudProps> = ({
             </button>
           )}
 
+          {/* 1-Click Chrome Web Store Extension Install Pill */}
+          {activeTab &&
+            !activeTab.isHome &&
+            /https?:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore)\/detail\/.*[a-p]{32}/i.test(
+              activeTab.url
+            ) && (
+              <button
+                type="button"
+                onClick={() => onInstallStoreExtension(activeTab.url)}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-gradient-to-r from-sky-500 to-violet-500 text-white shadow-sm hover:opacity-95 shrink-0 transition"
+                title="直接從 Chrome 線上應用程式商店下載並安裝此插件"
+              >
+                <Puzzle className="w-3.5 h-3.5" />
+                <span>一鍵安裝此插件</span>
+              </button>
+            )}
+
+          {/* Current Site Saved Passwords Quick Fill / Vault Key */}
+          {activeTab && !activeTab.isHome && !snapshot.isNinja && snapshot.currentSitePasswords.length > 0 && (
+            <button
+              type="button"
+              onClick={onQuickFillSitePassword}
+              className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/15 text-amber-400 hover:bg-amber-500/25 border border-amber-400/35 shrink-0 transition"
+              title={`此網站已儲存 ${snapshot.currentSitePasswords.length} 組密碼（點擊自動填入或管理）`}
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>{snapshot.currentSitePasswords.length}</span>
+            </button>
+          )}
+
           {/* 1-Click Save to Tools List, Read Later List, and Bookmarks */}
           {activeTab && !activeTab.isHome && (
             <div className="flex items-center gap-0.5 shrink-0">
@@ -520,6 +558,49 @@ export const TopHud: React.FC<TopHudProps> = ({
 
         {/* Quick Actions Toolbar */}
         <div className="flex items-center gap-1 shrink-0">
+          {/* Installed Enabled Chrome Extension Icons (up to 4 pinned right on HUD) */}
+          {!snapshot.isNinja &&
+            snapshot.extensions
+              .filter((e) => e.enabled)
+              .slice(0, 4)
+              .map((ext) => (
+                <button
+                  key={ext.id}
+                  onClick={() => onOpenExtensionPopup(ext.id, ext.name)}
+                  className={`p-1.5 rounded-xl transition ${iconBtn}`}
+                  title={`${ext.name}（點擊開啟插件介面）`}
+                >
+                  {ext.iconDataUrl ? (
+                    <img src={ext.iconDataUrl} alt={ext.name} className="w-4 h-4 rounded-sm object-contain" />
+                  ) : (
+                    <Puzzle className="w-4 h-4 text-sky-400" />
+                  )}
+                </button>
+              ))}
+
+          {/* Chrome Extensions Manager */}
+          <button
+            onClick={() => onOpenModal('extensions')}
+            className={`relative p-2 rounded-xl transition ${iconBtn}`}
+            title={`Google Chrome 插件管理（已安裝 ${snapshot.extensions.length} 個）`}
+          >
+            <Puzzle className="w-4 h-4" />
+            {snapshot.extensions.length > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-violet-500 text-white text-[9px] font-bold flex items-center justify-center">
+                {snapshot.extensions.length}
+              </span>
+            )}
+          </button>
+
+          {/* Encrypted Password Vault */}
+          <button
+            onClick={() => onOpenModal('passwords')}
+            className={`relative p-2 rounded-xl transition ${iconBtn}`}
+            title={`密碼管理庫與防金鑰彈窗設定（已儲存 ${snapshot.savedPasswordsCount} 組密碼）`}
+          >
+            <KeyRound className="w-4 h-4" />
+          </button>
+
           {/* Tools & Read Later Lists Manager */}
           <button
             onClick={() => onOpenModal('lists')}

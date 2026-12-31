@@ -3,6 +3,7 @@ import {
   BrowserSettings,
   ImageSearchEngine,
   ModalKind,
+  PendingPasswordPrompt,
   SearchEngine,
   TabInfo,
   ToastMessage,
@@ -10,6 +11,7 @@ import {
 } from '@shared/types';
 import { TopHud } from './components/TopHud';
 import { FindBar } from './components/FindBar';
+import { PasswordPromptBar } from './components/PasswordPromptBar';
 import { HomePage } from './components/HomePage';
 import { DownloadDock } from './components/DownloadDock';
 import { AccountModal } from './components/AccountModal';
@@ -20,12 +22,16 @@ import { HomeSettingsModal } from './components/HomeSettingsModal';
 import { DiscordRpcModal } from './components/DiscordRpcModal';
 import { OnboardingModal } from './components/OnboardingModal';
 import { UpdateModal } from './components/UpdateModal';
+import { PasswordsModal } from './components/PasswordsModal';
+import { ExtensionsModal } from './components/ExtensionsModal';
 
 export default function App() {
   const [snapshot, setSnapshot] = useState<WindowSnapshot | null>(null);
   const [hudProgress, setHudProgress] = useState(1);
   const [hudUrlFocused, setHudUrlFocused] = useState(false);
   const [findBarOpen, setFindBarOpen] = useState(false);
+  const [pendingPasswordPrompt, setPendingPasswordPrompt] =
+    useState<PendingPasswordPrompt | null>(null);
   const [activeModal, setActiveModal] = useState<ModalKind | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -107,6 +113,11 @@ export default function App() {
             return cur;
           });
           break;
+        case 'password-prompt':
+          if (ev.passwordPrompt) {
+            setPendingPasswordPrompt(ev.passwordPrompt);
+          }
+          break;
         case 'toast':
           if (ev.toast) {
             pushToast(ev.toast.type, ev.toast.title, ev.toast.description);
@@ -127,6 +138,7 @@ export default function App() {
     hudUrlFocused || snapshot?.settings.hudPinned || activeTab?.isHome
   );
   const downloadDockVisible = Boolean(snapshot?.settings.downloadDockVisible);
+  const passwordPromptOpen = Boolean(pendingPasswordPrompt && !snapshot?.isFullScreen);
   const modalOpen = activeModal !== null;
 
   useEffect(() => {
@@ -135,10 +147,19 @@ export default function App() {
       hudVisible,
       hudUrlFocused,
       findBarOpen,
+      passwordPromptOpen,
       modalOpen,
       downloadDockVisible,
     });
-  }, [snapshot?.windowId, hudVisible, hudUrlFocused, findBarOpen, modalOpen, downloadDockVisible]);
+  }, [
+    snapshot?.windowId,
+    hudVisible,
+    hudUrlFocused,
+    findBarOpen,
+    passwordPromptOpen,
+    modalOpen,
+    downloadDockVisible,
+  ]);
 
   if (!snapshot) {
     return (
@@ -249,6 +270,32 @@ export default function App() {
           onOpenNinja={() => void window.yidai.window.openNinjaWindow()}
           onToggleTool={(t) => void handleToggleTool(t)}
           onToggleReadLater={(t) => void handleToggleReadLater(t)}
+          onInstallStoreExtension={async (url) => {
+            pushToast('info', '正在從 Chrome 商店下載並安裝插件...', '完成後會立即啟用');
+            const res = await window.yidai.extensions.installFromWebStore(url);
+            if (res.ok && res.extension) {
+              pushToast('success', `已安裝插件：${res.extension.name}`, '可於頂部工具列點擊使用！');
+            } else {
+              pushToast('error', '安裝 Chrome 插件失敗', res.error);
+            }
+          }}
+          onOpenExtensionPopup={async (id, name) => {
+            const res = await window.yidai.extensions.openPopup(id);
+            if (!res.ok && res.error) {
+              pushToast('info', name, res.error);
+            }
+          }}
+          onQuickFillSitePassword={async () => {
+            if (snapshot.currentSitePasswords.length === 1) {
+              const target = snapshot.currentSitePasswords[0];
+              const ok = await window.yidai.passwords.fillInActiveTab(target.id);
+              if (ok) {
+                pushToast('success', '已自動填入密碼', target.username || target.origin);
+                return;
+              }
+            }
+            setActiveModal('passwords');
+          }}
         />
       )}
 
@@ -265,6 +312,36 @@ export default function App() {
             setFindBarOpen(false);
             void window.yidai.find.stop();
           }}
+        />
+      )}
+
+      {/* Chrome-Style Save / Update Password Prompt Bar */}
+      {pendingPasswordPrompt && !snapshot.isFullScreen && (
+        <PasswordPromptBar
+          prompt={pendingPasswordPrompt}
+          isLight={isLight}
+          onSave={async (username, password) => {
+            await window.yidai.passwords.save({
+              id: pendingPasswordPrompt.existingId,
+              origin: pendingPasswordPrompt.origin,
+              url: pendingPasswordPrompt.url,
+              siteTitle: pendingPasswordPrompt.siteTitle,
+              username,
+              password,
+            });
+            setPendingPasswordPrompt(null);
+            pushToast(
+              'success',
+              pendingPasswordPrompt.isUpdate ? '已加密更新網站密碼' : '已加密儲存網站密碼',
+              `${pendingPasswordPrompt.origin}${username ? ` (${username})` : ''}`
+            );
+          }}
+          onNeverSave={async (origin) => {
+            await window.yidai.passwords.addNeverSave(origin);
+            setPendingPasswordPrompt(null);
+            pushToast('info', '此網站已設為永不詢問儲存密碼', origin);
+          }}
+          onDismiss={() => setPendingPasswordPrompt(null)}
         />
       )}
 
@@ -313,6 +390,30 @@ export default function App() {
           isLight={isLight}
           onClose={() => setActiveModal(null)}
           onToast={(type, title, desc) => pushToast(type, title, desc)}
+        />
+      )}
+
+      {activeModal === 'passwords' && (
+        <PasswordsModal
+          settings={snapshot.settings}
+          currentTabUrl={activeTab?.url}
+          isLight={isLight}
+          isNinja={snapshot.isNinja}
+          onUpdateSettings={handleUpdateSettings}
+          onToast={(type, title, desc) => pushToast(type, title, desc)}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal === 'extensions' && (
+        <ExtensionsModal
+          extensions={snapshot.extensions}
+          isLight={isLight}
+          onOpenStoreTab={() => {
+            void window.yidai.tabs.create('https://chromewebstore.google.com/', true);
+          }}
+          onToast={(type, title, desc) => pushToast(type, title, desc)}
+          onClose={() => setActiveModal(null)}
         />
       )}
 
@@ -379,6 +480,8 @@ export default function App() {
           onUpdateSettings={handleUpdateSettings}
           onOpenUpdateModal={() => setActiveModal('update')}
           onReplayOnboarding={() => setActiveModal('onboarding')}
+          onOpenPasswords={() => setActiveModal('passwords')}
+          onOpenExtensions={() => setActiveModal('extensions')}
           onClose={() => setActiveModal(null)}
         />
       )}

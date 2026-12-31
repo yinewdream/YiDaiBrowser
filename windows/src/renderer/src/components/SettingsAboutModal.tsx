@@ -2,9 +2,11 @@ import React, { useState } from 'react';
 import {
   ArrowDownToLine,
   Info,
+  KeyRound,
   Keyboard,
   Moon,
   PlayCircle,
+  Puzzle,
   Shield,
   Sliders,
   Sun,
@@ -20,6 +22,8 @@ interface SettingsAboutModalProps {
   onUpdateSettings: (partial: Partial<BrowserSettings>) => Promise<void>;
   onOpenUpdateModal: () => void;
   onReplayOnboarding: () => void;
+  onOpenPasswords: () => void;
+  onOpenExtensions: () => void;
   onClose: () => void;
 }
 
@@ -50,6 +54,8 @@ export const SettingsAboutModal: React.FC<SettingsAboutModalProps> = ({
   onUpdateSettings,
   onOpenUpdateModal,
   onReplayOnboarding,
+  onOpenPasswords,
+  onOpenExtensions,
   onClose,
 }) => {
   const [tab, setTab] = useState<'general' | 'shortcuts' | 'about'>(initialTab);
@@ -201,6 +207,20 @@ export const SettingsAboutModal: React.FC<SettingsAboutModalProps> = ({
                 </label>
 
                 <div className="pt-2 border-t border-current/10 flex flex-wrap gap-2">
+                  <button
+                    onClick={onOpenExtensions}
+                    className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-violet-500/15 text-violet-400 hover:bg-violet-500/25 font-semibold transition"
+                  >
+                    <Puzzle className="w-4 h-4" />
+                    Google Chrome 插件管理
+                  </button>
+                  <button
+                    onClick={onOpenPasswords}
+                    className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-amber-500/15 text-amber-400 hover:bg-amber-500/25 font-semibold transition"
+                  >
+                    <KeyRound className="w-4 h-4" />
+                    密碼庫與防金鑰彈窗設定
+                  </button>
                   <button
                     onClick={onReplayOnboarding}
                     className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-sky-500/15 text-sky-400 hover:bg-sky-500/25 font-semibold transition"

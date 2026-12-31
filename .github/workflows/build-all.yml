@@ -1,4 +1,4 @@
-name: Build YiDai Browser (Windows + macOS + Linux + iOS + Android)
+name: Build YiDai Browser v1.4.0 (Windows + macOS + Linux + iOS + Android)
 
 on:
   push:
@@ -6,14 +6,142 @@ on:
     paths:
       - 'windows/**'
       - 'ios/**'
+      - '.github/workflows/build-all.yml'
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
+  create-release:
+    name: Prepare GitHub Release v1.4.0
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create or update Release v1.4.0 notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cat <<'NOTES' > release_notes.md
+          v1.4.0 正式版更新重點：
+          - **支援 Google Chrome 插件（擴充功能）**：可於插件管理視窗貼上 Chrome 線上應用程式商店網址／32 碼 ID 直接下載安裝（純 Node.js CRX3/CRX2 解壓），或在瀏覽 Chrome 商店插件頁時點網址列「🧩 一鍵安裝此插件」；亦支援匯入 `.crx`/`.zip` 與載入本地資料夾，並在頂部工具列直接點擊插件圖示彈出介面。
+          - **徹底修復打密碼跳出「使用金鑰登入（Windows Hello / Passkey）」問題**：從 Chromium 引擎旗標（停用 `WebAuthenticationConditionalUI`）與網頁最早期 `document_start` 雙重攔截自動彈出的金鑰視窗，並於密碼設定中提供「智慧封鎖（推薦）／完全封鎖／允許」三段切換。
+          - **全新內建加密密碼管理與自動填入**：採用系統級加密（Windows DPAPI / macOS Keychain / AES-256-GCM，磁碟零明文），登入網站時上方自動跳出 Chrome 風格「儲存／更新密碼」列、下次開啟自動填入，並提供完整密碼管理庫與永不儲存清單（忍者模式嚴格不記錄）。
+          - 完整包含 Windows / macOS / Linux / iPhone / Android 全五大平台版本與防抽搐 60fps 頂部 20%→10% 漸進控制列。
+          NOTES
+          if gh release view v1.4.0 -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release edit v1.4.0 -R "${{ github.repository }}" \
+              --title "YiDai Browser 揖代虛界 v1.4.0（支援 Chrome 插件・加密密碼管理・修復金鑰彈窗）" \
+              --notes-file release_notes.md
+          else
+            gh release create v1.4.0 \
+              -R "${{ github.repository }}" \
+              --title "YiDai Browser 揖代虛界 v1.4.0（支援 Chrome 插件・加密密碼管理・修復金鑰彈窗）" \
+              --notes-file release_notes.md
+          fi
+
+  build-windows:
+    name: Build & Publish Windows EXE (Setup + Portable)
+    needs: [ create-release ]
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Windows Setup & Portable EXE
+        run: npm run dist:win
+
+      - name: Upload Windows EXE to Release v1.4.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload v1.4.0 `
+            release/YiDai-Browser-1.4.0-x64-Setup.exe `
+            release/YiDai-Browser-1.4.0-x64-Portable.exe `
+            -R "${{ github.repository }}" --clobber
+
+  build-linux:
+    name: Build & Publish Linux (AppImage + DEB)
+    needs: [ create-release ]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Linux AppImage & DEB
+        run: |
+          npm run dist:linux
+          ls -lh release/*.AppImage release/*.deb
+
+      - name: Upload Linux packages to Release v1.4.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload v1.4.0 \
+            release/*.AppImage \
+            release/*.deb \
+            -R "${{ github.repository }}" --clobber
+
+  build-macos:
+    name: Build & Publish macOS DMG (Apple Silicon + Intel)
+    needs: [ create-release ]
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build macOS DMG (arm64 + x64)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: |
+          npm run build
+          npx electron-builder --mac --arm64
+          npx electron-builder --mac --x64
+          ls -lh release/*.dmg
+
+      - name: Upload macOS DMGs to Release v1.4.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload v1.4.0 \
+            release/*.dmg \
+            -R "${{ github.repository }}" --clobber
+
   build-ios:
-    name: Build iPhone IPA (Unsigned)
+    name: Build & Publish iPhone IPA (Unsigned)
+    needs: [ create-release ]
     runs-on: macos-latest
     defaults:
       run:
@@ -41,21 +169,19 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
-      - name: Package Unsigned IPA
+      - name: Package & Upload Unsigned IPA to Release v1.4.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/YiDaiBrowser.app Payload/
           zip -qry YiDaiBrowser-iOS-Unsigned.ipa Payload
-          ls -lh YiDaiBrowser-iOS-Unsigned.ipa
-
-      - name: Upload IPA Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: YiDaiBrowser-iOS-Unsigned-IPA
-          path: ios/YiDaiBrowser-iOS-Unsigned.ipa
+          gh release upload v1.4.0 YiDaiBrowser-iOS-Unsigned.ipa \
+            -R "${{ github.repository }}" --clobber
 
   build-android:
-    name: Build Android APK
+    name: Build & Publish Android APK
+    needs: [ create-release ]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -72,151 +198,12 @@ jobs:
         with:
           gradle-version: 8.8
 
-      - name: Build Android Release APK
+      - name: Build & Upload Android APK to Release v1.4.0
         working-directory: android
-        run: |
-          gradle assembleRelease --no-daemon --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk YiDai-Browser-1.3.0-Android.apk
-          ls -lh YiDai-Browser-1.3.0-Android.apk
-
-      - name: Upload Android APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: YiDaiBrowser-Android-APK
-          path: android/YiDai-Browser-1.3.0-Android.apk
-
-  build-windows:
-    name: Build Windows EXE (Setup + Portable)
-    runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: windows
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build Windows Setup & Portable EXE
-        run: npm run dist:win
-
-      - name: Upload Windows EXE Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: YiDaiBrowser-Windows-EXE
-          path: |
-            windows/release/YiDai-Browser-1.3.0-x64-Setup.exe
-            windows/release/YiDai-Browser-1.3.0-x64-Portable.exe
-
-  build-macos:
-    name: Build macOS DMG (Apple Silicon + Intel)
-    runs-on: macos-latest
-    defaults:
-      run:
-        working-directory: windows
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build macOS DMG (arm64 + x64)
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-        run: |
-          npm run build
-          npx electron-builder --mac --arm64
-          npx electron-builder --mac --x64
-          ls -lh release/*.dmg
-
-      - name: Upload macOS DMG Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: YiDaiBrowser-macOS-DMG
-          path: windows/release/*.dmg
-
-  build-linux:
-    name: Build Linux (AppImage + DEB)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: windows
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build Linux AppImage & DEB
-        run: |
-          npm run dist:linux
-          ls -lh release/*.AppImage release/*.deb
-
-      - name: Upload Linux Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: YiDaiBrowser-Linux
-          path: |
-            windows/release/*.AppImage
-            windows/release/*.deb
-
-  publish-release:
-    name: Publish GitHub Release v1.3.0 (All 5 Platforms)
-    needs: [ build-ios, build-android, build-windows, build-macos, build-linux ]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download all build artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-
-      - name: Create or update Release v1.3.0 (All 5 Platforms)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          ls -lh artifacts/*/*
-          cat <<'NOTES' > release_notes.md
-          v1.3.0 全 5 平台正式版（Windows / macOS / Linux / iPhone / Android）：
-          - **新增原生 Android APK（免 Play 商店直接安裝）**：Kotlin + Jetpack Compose 打造，支援自動隱藏工具列、即時廣告過濾、忍者模式、對稱左右捷徑與 5 個預設設定檔、一鍵清除瀏覽紀錄、工具／稍後瀏覽清單、以圖搜圖、下載分享、免 Email 本地帳號與內建免填金鑰 Discord 一鍵登入！
-          - **新增 macOS 版（Apple Silicon `arm64` + Intel `x64` `.dmg`）與 Linux 版（`.AppImage` + `.deb`）**，支援 macOS 原生選單與快速鍵、Linux Snap/Flatpak Discord IPC 與跨平台應用內更新。
-          - **徹底修復桌面版頂部動畫抽搐 Bug**：改由主進程以 60fps 精準追蹤游標比例，滑鼠進入視窗頂部 20% 內越接近 10% 控制列越平滑滑下，頂部 0%～10% 鎖定展開絕不抖動！
-          - 同步附上 Windows 安裝版／免安裝版 EXE 與 iPhone 側載版 IPA。
-          NOTES
-          FILES=(
-            artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.3.0-x64-Setup.exe
-            artifacts/YiDaiBrowser-Windows-EXE/YiDai-Browser-1.3.0-x64-Portable.exe
-            artifacts/YiDaiBrowser-macOS-DMG/*.dmg
-            artifacts/YiDaiBrowser-Linux/*.AppImage
-            artifacts/YiDaiBrowser-Linux/*.deb
-            artifacts/YiDaiBrowser-iOS-Unsigned-IPA/YiDaiBrowser-iOS-Unsigned.ipa
-            artifacts/YiDaiBrowser-Android-APK/YiDai-Browser-1.3.0-Android.apk
-          )
-          if gh release view v1.3.0 -R "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload v1.3.0 "${FILES[@]}" -R "${{ github.repository }}" --clobber
-            gh release edit v1.3.0 -R "${{ github.repository }}" \
-              --title "YiDai Browser 揖代虛界 v1.3.0（Windows / macOS / Linux / iOS / Android 全平台版）" \
-              --notes-file release_notes.md
-          else
-            gh release create v1.3.0 "${FILES[@]}" \
-              -R "${{ github.repository }}" \
-              --title "YiDai Browser 揖代虛界 v1.3.0（Windows / macOS / Linux / iOS / Android 全平台版）" \
-              --notes-file release_notes.md
-          fi
+          gradle assembleRelease --no-daemon --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk YiDai-Browser-1.4.0-Android.apk
+          gh release upload v1.4.0 YiDai-Browser-1.4.0-Android.apk \
+            -R "${{ github.repository }}" --clobber

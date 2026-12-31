@@ -121,6 +121,45 @@ export interface DiscordRpcStatus {
   endsAt?: number;
 }
 
+export type PasskeyBlockMode = 'conditional' | 'all' | 'off';
+
+export interface SavedPasswordPublic {
+  id: string;
+  origin: string;
+  url: string;
+  siteTitle: string;
+  username: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PendingPasswordPrompt {
+  origin: string;
+  url: string;
+  siteTitle: string;
+  username: string;
+  password: string;
+  isUpdate: boolean;
+  existingId?: string;
+}
+
+export interface ChromeExtensionInfo {
+  id: string; // Store ID or local ID
+  runtimeId: string; // Electron session loaded extension ID
+  name: string;
+  version: string;
+  description: string;
+  dirPath: string;
+  enabled: boolean;
+  iconDataUrl?: string;
+  popupPage?: string;
+  optionsPage?: string;
+  source: 'webstore' | 'crx' | 'local';
+  storeUrl?: string;
+  installedAt: number;
+  loadError?: string;
+}
+
 export interface BrowserSettings {
   theme: ThemeMode;
   searchEngine: SearchEngine;
@@ -132,6 +171,9 @@ export interface BrowserSettings {
   hasCompletedOnboarding?: boolean;
   autoCheckUpdates?: boolean;
   githubUpdateToken?: string;
+  savePasswordsEnabled?: boolean;
+  autoFillPasswords?: boolean;
+  passkeyBlockMode?: PasskeyBlockMode;
 }
 
 export type UpdatePhase =
@@ -250,6 +292,9 @@ export interface WindowSnapshot {
   discordRpcConfig: DiscordRpcConfig;
   discordRpcStatus: DiscordRpcStatus;
   updateStatus: UpdateStatus;
+  savedPasswordsCount: number;
+  currentSitePasswords: SavedPasswordPublic[];
+  extensions: ChromeExtensionInfo[];
 }
 
 export interface ToastMessage {
@@ -270,7 +315,9 @@ export type ModalKind =
   | 'home-settings'
   | 'discord-rpc'
   | 'update'
-  | 'onboarding';
+  | 'onboarding'
+  | 'passwords'
+  | 'extensions';
 
 export interface UIEventPayload {
   type:
@@ -279,15 +326,18 @@ export interface UIEventPayload {
     | 'close-modal'
     | 'toggle-find'
     | 'toast'
-    | 'toggle-downloads';
+    | 'toggle-downloads'
+    | 'password-prompt';
   modal?: ModalKind;
   toast?: Omit<ToastMessage, 'id'>;
+  passwordPrompt?: PendingPasswordPrompt;
 }
 
 export interface LayoutStatePayload {
   hudVisible: boolean;
   hudUrlFocused?: boolean;
   findBarOpen: boolean;
+  passwordPromptOpen?: boolean;
   modalOpen: boolean;
   downloadDockVisible: boolean;
 }
@@ -383,6 +433,33 @@ export interface YidaiAPI {
     cancelDownload: () => Promise<void>;
     installAndRestart: () => Promise<{ ok: boolean; error?: string }>;
     openReleasePage: () => Promise<void>;
+  };
+  passwords: {
+    list: (query?: string) => Promise<SavedPasswordPublic[]>;
+    reveal: (id: string) => Promise<{ ok: boolean; password?: string }>;
+    save: (payload: {
+      id?: string;
+      origin: string;
+      url: string;
+      siteTitle: string;
+      username: string;
+      password: string;
+    }) => Promise<SavedPasswordPublic>;
+    remove: (id: string) => Promise<SavedPasswordPublic[]>;
+    listNeverSave: () => Promise<string[]>;
+    addNeverSave: (origin: string) => Promise<string[]>;
+    removeNeverSave: (origin: string) => Promise<string[]>;
+    fillInActiveTab: (id: string) => Promise<boolean>;
+  };
+  extensions: {
+    list: () => Promise<ChromeExtensionInfo[]>;
+    installFromWebStore: (urlOrId: string) => Promise<{ ok: boolean; extension?: ChromeExtensionInfo; error?: string }>;
+    installFromFile: () => Promise<{ ok: boolean; canceled?: boolean; extension?: ChromeExtensionInfo; error?: string }>;
+    installFromFolder: () => Promise<{ ok: boolean; canceled?: boolean; extension?: ChromeExtensionInfo; error?: string }>;
+    toggleEnabled: (id: string, enabled: boolean) => Promise<{ ok: boolean; extensions: ChromeExtensionInfo[]; error?: string }>;
+    remove: (id: string) => Promise<{ ok: boolean; extensions: ChromeExtensionInfo[] }>;
+    openPopup: (id: string) => Promise<{ ok: boolean; error?: string }>;
+    openOptions: (id: string) => Promise<{ ok: boolean; error?: string }>;
   };
   accounts: {
     list: () => Promise<{ activeAccount: UserAccount; accounts: UserAccount[] }>;

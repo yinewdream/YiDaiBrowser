@@ -149,7 +149,7 @@ data class BrowserTab(
 
 data class UpdateInfo(
     val checking: Boolean = false,
-    val currentVersion: String = "1.3.0",
+    val currentVersion: String = "1.4.0",
     val latestVersion: String? = null,
     val hasUpdate: Boolean = false,
     val releaseNotes: String = "",
