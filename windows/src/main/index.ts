@@ -3,10 +3,22 @@ import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import dotenv from 'dotenv';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  desktopCapturer,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  net,
+  protocol,
+  session,
+} from 'electron';
 import { DataStore } from './store';
 import { DiscordRpcManager } from './discordRpc';
 import { ChromeExtensionManager } from './extensions';
+import { SystemMediaController } from './mediaControl';
 import { OAuthManager } from './oauth';
 import { AppUpdater } from './updater';
 import { BrowserWindowManager } from './windowManager';
@@ -55,6 +67,7 @@ let oauthManager: OAuthManager;
 let discordRpc: DiscordRpcManager;
 let appUpdater: AppUpdater;
 let extensionManager: ChromeExtensionManager;
+let mediaController: SystemMediaController;
 let windowManager: BrowserWindowManager;
 
 function copyMediaToStore(srcPath: string, prefix: string): { filePath: string; mediaUrl: string } {
@@ -675,6 +688,14 @@ function registerIpcHandlers(): void {
     }
     return { ok: false, error: res.error };
   });
+
+  // ===== System Now Playing & Media Controls (Spotify / YouTube / Desktop Players) =====
+  ipcMain.handle('media:get-state', () => {
+    return mediaController.getState();
+  });
+  ipcMain.handle('media:control', (_event, action: 'toggle' | 'next' | 'prev') => {
+    return mediaController.control(action);
+  });
 }
 
 app.whenReady().then(() => {
@@ -695,7 +716,33 @@ app.whenReady().then(() => {
     return store.getSettings(acc.id).githubUpdateToken || process.env.YIDAI_UPDATE_TOKEN || '';
   });
   extensionManager = new ChromeExtensionManager(store.getBaseDir());
+  mediaController = new SystemMediaController();
   windowManager = new BrowserWindowManager(store, discordRpc, appUpdater, extensionManager);
+
+  // Enable real-time system audio loopback capture for the Home Page 60fps Audio Visualizer
+  // (Windows WASAPI loopback captures Spotify/YouTube/system audio with zero echo; macOS/Linux fallback captures audible tabs)
+  session.defaultSession.setDisplayMediaRequestHandler(
+    async (_request, callback) => {
+      try {
+        const sources = await desktopCapturer.getSources({ types: ['screen'] });
+        if (sources.length > 0) {
+          if (process.platform === 'win32') {
+            callback({ video: sources[0], audio: 'loopback' });
+            return;
+          }
+          const audibleFrame = windowManager.getAudibleMainFrame();
+          if (audibleFrame) {
+            callback({ video: sources[0], audio: audibleFrame, enableLocalEcho: true });
+            return;
+          }
+        }
+      } catch {
+        // ignore and fall back gracefully
+      }
+      callback({});
+    },
+    { useSystemPicker: false }
+  );
 
   // Silent background check for updates 6s after launch
   setTimeout(() => {
@@ -803,6 +850,9 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   if (discordRpc) {
     void discordRpc.clearAndDisconnect();
+  }
+  if (mediaController) {
+    mediaController.dispose();
   }
 });
 

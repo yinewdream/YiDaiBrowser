@@ -79,6 +79,10 @@ const yidaiApi: YidaiAPI = {
     pickLocalAudioFiles: () => ipcRenderer.invoke('home:pick-audio-files'),
     removeLocalTrack: (trackId: string) => ipcRenderer.invoke('home:remove-local-track', trackId),
   },
+  media: {
+    getState: () => ipcRenderer.invoke('media:get-state'),
+    control: (action: 'toggle' | 'next' | 'prev') => ipcRenderer.invoke('media:control', action),
+  },
   discordRpc: {
     updateConfig: (partial: Partial<DiscordRpcConfig>) =>
       ipcRenderer.invoke('discord-rpc:update-config', partial),

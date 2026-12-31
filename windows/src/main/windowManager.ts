@@ -246,6 +246,19 @@ export class BrowserWindowManager {
     return Array.from(set);
   }
 
+  getAudibleMainFrame(): Electron.WebFrameMain | null {
+    for (const mw of this.windows.values()) {
+      for (const tab of mw.tabs) {
+        if (!tab.info.isHome && !tab.view.webContents.isDestroyed()) {
+          if (tab.view.webContents.isCurrentlyAudible()) {
+            return tab.view.webContents.mainFrame;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
   getManagedWindowByTabWebContentsId(wcId: number): { mw: ManagedWindow; tabId: string } | undefined {
     const mapping = this.webContentsToWindow.get(wcId);
     if (!mapping) return undefined;

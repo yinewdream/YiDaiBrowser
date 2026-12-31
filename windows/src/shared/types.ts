@@ -92,6 +92,17 @@ export interface HomeCustomization {
   discordRpcWidgetEnabled: boolean;
 }
 
+export interface SystemMediaState {
+  available: boolean;
+  title: string;
+  artist: string;
+  album: string;
+  appName: string;
+  isPlaying: boolean;
+  thumbnailDataUrl?: string;
+  updatedAt: number;
+}
+
 export type RpcTimestampMode = 'none' | 'elapsed' | 'countdown' | 'custom_start';
 
 export interface DiscordRpcConfig {
@@ -407,6 +418,10 @@ export interface YidaiAPI {
     pickBackgroundImage: () => Promise<{ ok: boolean; canceled?: boolean; dataUrl?: string }>;
     pickLocalAudioFiles: () => Promise<{ ok: boolean; canceled?: boolean; tracks?: LocalAudioTrack[] }>;
     removeLocalTrack: (trackId: string) => Promise<HomeCustomization>;
+  };
+  media: {
+    getState: () => Promise<SystemMediaState>;
+    control: (action: 'toggle' | 'next' | 'prev') => Promise<SystemMediaState>;
   };
   discordRpc: {
     updateConfig: (partial: Partial<DiscordRpcConfig>) => Promise<DiscordRpcConfig>;

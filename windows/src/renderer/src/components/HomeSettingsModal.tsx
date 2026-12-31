@@ -612,8 +612,8 @@ export const HomeSettingsModal: React.FC<HomeSettingsModalProps> = ({
                         {(
                           [
                             { id: 'local', label: '本機匯入 MP3' },
+                            { id: 'spotify', label: 'Spotify / 系統現正播放' },
                             { id: 'youtube', label: 'YouTube 影片/播放清單' },
-                            { id: 'spotify', label: 'Spotify 歌曲/歌單' },
                           ] as Array<{ id: MusicSourceType; label: string }>
                         ).map((src) => (
                           <button
@@ -708,29 +708,36 @@ export const HomeSettingsModal: React.FC<HomeSettingsModalProps> = ({
                           )}
                         </div>
                       ) : (
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="url"
-                            value={musicUrlInput}
-                            onChange={(e) => setMusicUrlInput(e.target.value)}
-                            placeholder={
-                              homeCustomization.musicSourceType === 'youtube'
-                                ? '貼上 YouTube 影片或播放清單網址...'
-                                : '貼上 Spotify 單曲 / 歌單 / 專輯連結...'
-                            }
-                            className={`flex-1 h-9 px-3 rounded-xl border outline-none ${inputCls}`}
-                          />
-                          <button
-                            onClick={() => {
-                              void window.yidai.home.updateCustomization({
-                                musicEmbedUrl: musicUrlInput.trim(),
-                              });
-                              onToast('success', '已儲存播放清單連結');
-                            }}
-                            className="px-4 h-9 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-white font-semibold"
-                          >
-                            套用連結
-                          </button>
+                        <div className="space-y-2">
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="url"
+                              value={musicUrlInput}
+                              onChange={(e) => setMusicUrlInput(e.target.value)}
+                              placeholder={
+                                homeCustomization.musicSourceType === 'youtube'
+                                  ? '貼上 YouTube 影片或播放清單網址...'
+                                  : '選填：貼上常用 Spotify 歌單連結（點右下角可一鍵開啟）'
+                              }
+                              className={`flex-1 h-9 px-3 rounded-xl border outline-none ${inputCls}`}
+                            />
+                            <button
+                              onClick={() => {
+                                void window.yidai.home.updateCustomization({
+                                  musicEmbedUrl: musicUrlInput.trim(),
+                                });
+                                onToast('success', '已儲存連結');
+                              }}
+                              className="px-4 h-9 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-white font-semibold"
+                            >
+                              套用連結
+                            </button>
+                          </div>
+                          {homeCustomization.musicSourceType === 'spotify' && (
+                            <p className="text-[11px] opacity-70 leading-relaxed">
+                              不需填連結也會自動同步電腦上正在播放的 Spotify（桌面版或網頁版）／系統音樂：右下角極簡卡片只顯示封面、歌名與上一首／暫停／下一首，背景音訊視覺化會透過系統音訊即時跟著真實重低音與節拍律動！
+                            </p>
+                          )}
                         </div>
                       )}
                     </div>
