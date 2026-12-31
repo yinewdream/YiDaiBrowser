@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AudioWaveform,
   Camera,
   ChevronDown,
   Eraser,
@@ -24,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AudioVisualizerStyle,
   ImageSearchEngine,
   ManualShortcut,
   ModalKind,
@@ -31,6 +33,7 @@ import {
   TopSiteEntry,
   WindowSnapshot,
 } from '@shared/types';
+import { AudioVisualizerBg } from './AudioVisualizerBg';
 import { WorkspaceIcon } from './WorkspaceIcons';
 
 interface HomePageProps {
@@ -225,6 +228,30 @@ export const HomePage: React.FC<HomePageProps> = ({
   const showDiscordRpcWidget =
     !snapshot.isNinja && isDiscordLoggedIn && homeCfg.discordRpcWidgetEnabled;
 
+  const [embedVisualizerOn, setEmbedVisualizerOn] = useState(true);
+  const visualizerStyle: AudioVisualizerStyle = homeCfg.musicVisualizerStyle || 'prism';
+  const VISUALIZER_ORDER: AudioVisualizerStyle[] = ['prism', 'radial', 'aurora', 'off'];
+  const VISUALIZER_LABELS: Record<AudioVisualizerStyle, string> = {
+    prism: '霓虹頻譜',
+    radial: '虛界光環',
+    aurora: '極光音律',
+    off: '關閉視覺化',
+  };
+
+  const cycleVisualizerStyle = () => {
+    const idx = VISUALIZER_ORDER.indexOf(visualizerStyle);
+    const next = VISUALIZER_ORDER[(idx + 1) % VISUALIZER_ORDER.length];
+    void window.yidai.home.updateCustomization({ musicVisualizerStyle: next });
+  };
+
+  const isLocalMusicMode = homeCfg.musicSourceType === 'local';
+  const isVisualizerActive =
+    showHomeMusic &&
+    visualizerStyle !== 'off' &&
+    (isLocalMusicMode
+      ? isPlaying && Boolean(currentTrack)
+      : Boolean(embedUrl) && embedVisualizerOn);
+
   const bgClass = snapshot.isNinja
     ? 'bg-[#07050c] text-slate-100'
     : showCustomBg
@@ -352,6 +379,18 @@ export const HomePage: React.FC<HomePageProps> = ({
             </>
           )}
         </div>
+      )}
+
+      {/* 60fps Audio-Reactive Background Visualizer (active when Home Music is playing) */}
+      {showHomeMusic && (
+        <AudioVisualizerBg
+          audioRef={audioRef}
+          isActive={isVisualizerActive}
+          useRealAudio={isLocalMusicMode}
+          styleMode={visualizerStyle}
+          isLight={effectiveLight}
+          accentColor={activeWorkspace?.color || '#38bdf8'}
+        />
       )}
 
       {/* Top Home Bar: Left Workspace Profile Switcher & Right Home Settings + Optional Discord Widget */}
@@ -853,16 +892,34 @@ export const HomePage: React.FC<HomePageProps> = ({
       {showHomeMusic && (
         <div
           className={`fixed bottom-16 right-5 z-30 rounded-2xl border backdrop-blur-2xl shadow-2xl overflow-hidden transition-all ${
-            musicMinimized ? 'w-[220px]' : 'w-[340px]'
+            musicMinimized ? 'w-[250px]' : 'w-[350px]'
           } ${
             effectiveLight
               ? 'bg-white/92 border-slate-200 text-slate-900'
               : 'bg-[#0e1526]/92 border-white/15 text-slate-100'
           }`}
         >
-          <div className="flex items-center justify-between px-3 py-2 border-b border-current/10">
-            <div className="flex items-center gap-1.5 text-xs font-bold truncate">
-              <Music className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+          {/* Keep local <audio> mounted even when widget is minimized so music & visualizer never stop! */}
+          {homeCfg.musicSourceType === 'local' && currentTrack && (
+            <audio
+              ref={audioRef}
+              src={currentTrack.mediaUrl}
+              crossOrigin="anonymous"
+              onPlay={() => setIsPlaying(true)}
+              onPause={() => setIsPlaying(false)}
+              onTimeUpdate={(e) => setAudioProgress(e.currentTarget.currentTime)}
+              onLoadedMetadata={(e) => setAudioDuration(e.currentTarget.duration || 0)}
+              onEnded={() => cycleTrack(1)}
+            />
+          )}
+
+          <div className="flex items-center justify-between px-3 py-2 border-b border-current/10 gap-1.5">
+            <div className="flex items-center gap-1.5 text-xs font-bold truncate min-w-0">
+              <Music
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  isVisualizerActive ? 'text-sky-400 animate-pulse' : 'text-sky-400/70'
+                }`}
+              />
               <span className="truncate">
                 {homeCfg.musicSourceType === 'local'
                   ? currentTrack?.name || '主頁音樂播放器'
@@ -871,7 +928,33 @@ export const HomePage: React.FC<HomePageProps> = ({
                     : 'Spotify 音樂'}
               </span>
             </div>
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-0.5 shrink-0">
+              {/* 1-Click Live Audio Visualizer Style Switcher */}
+              <button
+                onClick={cycleVisualizerStyle}
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg text-[10px] font-semibold transition ${
+                  visualizerStyle !== 'off'
+                    ? 'bg-sky-500/15 text-sky-400 hover:bg-sky-500/25'
+                    : 'opacity-55 hover:opacity-100 hover:bg-white/10'
+                }`}
+                title={`背景音訊視覺化：${VISUALIZER_LABELS[visualizerStyle]}（點擊切換風格）`}
+              >
+                <AudioWaveform className="w-3 h-3" />
+                <span>{VISUALIZER_LABELS[visualizerStyle]}</span>
+              </button>
+              {!isLocalMusicMode && embedUrl && visualizerStyle !== 'off' && (
+                <button
+                  onClick={() => setEmbedVisualizerOn((v) => !v)}
+                  className={`px-1.5 py-0.5 rounded-lg text-[10px] font-semibold transition ${
+                    embedVisualizerOn
+                      ? 'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25'
+                      : 'opacity-55 hover:opacity-100 hover:bg-white/10'
+                  }`}
+                  title={embedVisualizerOn ? '暫停背景氛圍律動' : '開啟背景氛圍律動'}
+                >
+                  {embedVisualizerOn ? '律動中' : '靜止'}
+                </button>
+              )}
               <button
                 onClick={() => onOpenModal('home-settings')}
                 className="p-1 rounded-lg opacity-65 hover:opacity-100 hover:bg-white/10"
@@ -906,13 +989,6 @@ export const HomePage: React.FC<HomePageProps> = ({
                   </div>
                 ) : (
                   <div className="space-y-2.5">
-                    <audio
-                      ref={audioRef}
-                      src={currentTrack?.mediaUrl}
-                      onTimeUpdate={(e) => setAudioProgress(e.currentTarget.currentTime)}
-                      onLoadedMetadata={(e) => setAudioDuration(e.currentTarget.duration || 0)}
-                      onEnded={() => cycleTrack(1)}
-                    />
                     <input
                       type="range"
                       min={0}

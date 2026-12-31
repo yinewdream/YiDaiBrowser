@@ -706,8 +706,8 @@ app.whenReady().then(() => {
     }
   }, 6000);
 
-  // Safe local media handler for imported background images & MP3 files
-  protocol.handle('yidai-media', (request) => {
+  // Safe local media handler for imported background images & MP3 files (CORS-enabled for Web Audio API visualizer)
+  protocol.handle('yidai-media', async (request) => {
     try {
       const url = new URL(request.url);
       const fileName = path.basename(decodeURIComponent(url.pathname));
@@ -715,7 +715,16 @@ app.whenReady().then(() => {
       if (!fullPath.startsWith(store.getMediaDir()) || !fs.existsSync(fullPath)) {
         return new Response('Not Found', { status: 404 });
       }
-      return net.fetch(pathToFileURL(fullPath).toString());
+      const upstream = await net.fetch(pathToFileURL(fullPath).toString(), {
+        headers: request.headers,
+      });
+      const headers = new Headers(upstream.headers);
+      headers.set('Access-Control-Allow-Origin', '*');
+      return new Response(upstream.body, {
+        status: upstream.status,
+        statusText: upstream.statusText,
+        headers,
+      });
     } catch {
       return new Response('Bad Request', { status: 400 });
     }

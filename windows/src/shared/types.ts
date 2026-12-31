@@ -72,6 +72,7 @@ export interface LocalAudioTrack {
 }
 
 export type MusicSourceType = 'local' | 'youtube' | 'spotify';
+export type AudioVisualizerStyle = 'prism' | 'radial' | 'aurora' | 'off';
 
 export interface HomeCustomization {
   // Discord-unlocked features (all OFF by default; toggled in Home top-right settings)
@@ -86,6 +87,7 @@ export interface HomeCustomization {
   musicEmbedUrl: string; // YouTube or Spotify playlist/video/track URL
   localTracks: LocalAudioTrack[];
   musicVolume: number; // 0..1
+  musicVisualizerStyle?: AudioVisualizerStyle;
 
   discordRpcWidgetEnabled: boolean;
 }

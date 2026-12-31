@@ -162,6 +162,7 @@ const DEFAULT_HOME_CUSTOMIZATION: HomeCustomization = {
   musicEmbedUrl: '',
   localTracks: [],
   musicVolume: 0.65,
+  musicVisualizerStyle: 'prism',
   discordRpcWidgetEnabled: false,
 };
 

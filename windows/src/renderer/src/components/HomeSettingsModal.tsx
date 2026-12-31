@@ -634,6 +634,43 @@ export const HomeSettingsModal: React.FC<HomeSettingsModalProps> = ({
                         ))}
                       </div>
 
+                      {/* Background Audio Visualizer Style Picker */}
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-semibold opacity-75">
+                          播放音樂時的首頁背景音訊視覺化風格
+                        </div>
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {(
+                            [
+                              { id: 'prism', label: '霓虹頻譜' },
+                              { id: 'radial', label: '虛界光環' },
+                              { id: 'aurora', label: '極光音律' },
+                              { id: 'off', label: '關閉' },
+                            ] as const
+                          ).map((viz) => {
+                            const active = (homeCustomization.musicVisualizerStyle || 'prism') === viz.id;
+                            return (
+                              <button
+                                key={viz.id}
+                                type="button"
+                                onClick={() =>
+                                  void window.yidai.home.updateCustomization({
+                                    musicVisualizerStyle: viz.id,
+                                  })
+                                }
+                                className={`py-1.5 rounded-xl text-[11px] font-semibold transition ${
+                                  active
+                                    ? 'bg-sky-500 text-white shadow-sm'
+                                    : 'bg-white/5 hover:bg-white/15 opacity-75'
+                                }`}
+                              >
+                                {viz.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
                       {homeCustomization.musicSourceType === 'local' ? (
                         <div className="space-y-2">
                           <button
