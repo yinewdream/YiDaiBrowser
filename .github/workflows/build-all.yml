@@ -1,4 +1,4 @@
-name: Build YiDai Browser v1.4.2 (Windows + macOS + Linux + iOS + Android)
+name: Build YiDai Browser v1.5.0 (Windows + macOS + Linux + iOS + Android)
 
 on:
   push:
@@ -14,33 +14,77 @@ permissions:
 
 jobs:
   create-release:
-    name: Prepare GitHub Release v1.4.2
+    name: Prepare GitHub Release v1.5.0
     runs-on: ubuntu-latest
     steps:
-      - name: Create or update Release v1.4.2 notes
+      - name: Create or update Release v1.5.0 notes & built-in latest.json manifest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat <<'NOTES' > release_notes.md
-          v1.4.2 正式版更新重點：
-          - **升級「真實系統音訊節拍律動」（WASAPI Loopback 零回音擷取）**：
-            - 首頁背景 60fps 音訊視覺化（霓虹頻譜／虛界光環／極光音律）現在支援透過 Electron 系統音訊迴路（Windows WASAPI Loopback；macOS／Linux 支援發聲分頁即時擷取）直接分析 **Spotify 桌面版、Spotify 網頁版、YouTube 或電腦任何正在播放的音樂**！
-            - 新增即時瞬態鼓點偵測（`beatKick`），讓光環、星塵、頻譜柱精準跟著每一拍真實重低音與人聲跳動；音樂暫停時會自動靜音漸淡，零回音、零多餘 CPU 佔用。
-          - **全新右下角「極簡 Spotify／系統現正播放」迷你控制器（徹底告別註冊牆與 30 秒試聽限制）**：
-            - 移除原本會跳出「註冊成為 Spotify 會員」且限 30 秒試聽的 Spotify iframe，改用原生跨平台媒體控制橋接（Windows WinRT SMTC／macOS Spotify／Linux MPRIS）。
-            - 右下角只保留最乾淨耐看的 **專輯封面、當前播放歌名、演出者** 與 **`⏮ 上一首`／`⏯ 播放暫停`／`⏭ 下一首`** 按鍵（展開與收合迷你膠囊都可直接切歌），並提供一鍵開啟完整版 Spotify 分頁按鈕！
-          - 完整包含 v1.4.x 的 Google Chrome 插件支援（Chrome 商店一鍵下載安裝／CRX／ZIP／資料夾）、加密密碼管理與自動填入、防 Windows 金鑰自動彈窗，以及五大平台安裝檔。
+          v1.5.0 跨年特別版更新重點：
+          - **內建免金鑰、三層自動備援更新 API**：
+            - 直接將官方更新 API 寫入瀏覽器核心，完全不需填寫 GitHub Token！
+            - 優先透過零限流的官方 Release CDN `latest.json` 清單檢查與下載更新，並內建 GitHub Releases API 與官方網頁直連兩層自動備援，即使在共用 Wi-Fi / 校園網路也能秒速穩定更新。
+          - **開機自動啟動／預設瀏覽器設定（預設關閉，開啟第十次後主動提示）**：
+            - 支援 Windows／macOS／Linux 跨平台開機自動啟動與一鍵設為系統預設瀏覽器（預設皆為關閉，不強迫修改系統設定）。
+            - 瀏覽器會自動記錄開啟次數，**第 10 次開啟時**會跳出貼心設定提示，讓你自由勾選要不要啟用開機啟動或設為預設瀏覽器（支援「稍後再說」與「不再提示」），也可隨時到「設定 → 系統整合與智慧語言」手動開關。
+          - **自動根據時區選擇網頁語言**：
+            - 啟動與每次開啟網頁時，自動依據系統時區（例如 `Asia/Taipei` → `繁體中文（台灣）zh-TW`、`Asia/Tokyo` → `ja-JP`、`Asia/Seoul` → `ko-KR` 等 60+ 全球時區）注入正確的 `Accept-Language` 標頭與瀏覽器語系，讓 Google、YouTube、維基百科等網站自動顯示最符合所在地的語言！
+          - **首頁跨年倒數＋60fps 跨年煙火特效**：
+            - 首頁新增精緻毛玻璃 **跨年倒數卡片**，即時顯示距離新年的 **天／時／分／秒** 與今年進度條（可一鍵收合或在設定中開關）。
+            - 跨年零點 `00:00:00` 自動綻放全畫面 **60fps 霓虹煙火與新年快樂慶祝橫幅**，現在也能直接點「放煙火」搶先體驗跨年氣氛！
+          - 完整包含 v1.4.2 的真實系統音訊節拍律動（WASAPI Loopback）與極簡 Spotify／系統現正播放控制器、Chrome 插件支援、加密密碼庫與五大平台安裝檔。
           NOTES
-          if gh release view v1.4.2 -R "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release edit v1.4.2 -R "${{ github.repository }}" \
-              --title "YiDai Browser 揖代虛界 v1.4.2（真實音樂節拍律動＋極簡 Spotify 現正播放控制器）" \
+
+          cat <<EOF > latest.json
+          {
+            "version": "1.5.0",
+            "tag": "v1.5.0",
+            "title": "YiDai Browser 揖代虛界 v1.5.0（內建更新 API＋開機啟動/預設瀏覽器＋時區語言＋跨年倒數煙火）",
+            "releaseUrl": "https://github.com/${{ github.repository }}/releases/tag/v1.5.0",
+            "notes": $(jq -Rs . < release_notes.md),
+            "assets": [
+              {
+                "name": "YiDai-Browser-1.5.0-x64-Setup.exe",
+                "url": "https://github.com/${{ github.repository }}/releases/download/v1.5.0/YiDai-Browser-1.5.0-x64-Setup.exe"
+              },
+              {
+                "name": "YiDai-Browser-1.5.0-x64-Portable.exe",
+                "url": "https://github.com/${{ github.repository }}/releases/download/v1.5.0/YiDai-Browser-1.5.0-x64-Portable.exe"
+              },
+              {
+                "name": "YiDai-Browser-1.5.0-mac-arm64.dmg",
+                "url": "https://github.com/${{ github.repository }}/releases/download/v1.5.0/YiDai-Browser-1.5.0-mac-arm64.dmg"
+              },
+              {
+                "name": "YiDai-Browser-1.5.0-mac-x64.dmg",
+                "url": "https://github.com/${{ github.repository }}/releases/download/v1.5.0/YiDai-Browser-1.5.0-mac-x64.dmg"
+              },
+              {
+                "name": "YiDai-Browser-1.5.0-linux-x86_64.AppImage",
+                "url": "https://github.com/${{ github.repository }}/releases/download/v1.5.0/YiDai-Browser-1.5.0-linux-x86_64.AppImage"
+              },
+              {
+                "name": "YiDai-Browser-1.5.0-linux-amd64.deb",
+                "url": "https://github.com/${{ github.repository }}/releases/download/v1.5.0/YiDai-Browser-1.5.0-linux-amd64.deb"
+              }
+            ]
+          }
+          EOF
+          jq empty latest.json
+
+          if gh release view v1.5.0 -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release edit v1.5.0 -R "${{ github.repository }}" \
+              --title "YiDai Browser 揖代虛界 v1.5.0（內建更新 API＋開機啟動/預設瀏覽器＋時區語言＋跨年倒數煙火）" \
               --notes-file release_notes.md
           else
-            gh release create v1.4.2 \
+            gh release create v1.5.0 \
               -R "${{ github.repository }}" \
-              --title "YiDai Browser 揖代虛界 v1.4.2（真實音樂節拍律動＋極簡 Spotify 現正播放控制器）" \
+              --title "YiDai Browser 揖代虛界 v1.5.0（內建更新 API＋開機啟動/預設瀏覽器＋時區語言＋跨年倒數煙火）" \
               --notes-file release_notes.md
           fi
+          gh release upload v1.5.0 latest.json -R "${{ github.repository }}" --clobber
 
   build-windows:
     name: Build & Publish Windows EXE (Setup + Portable)
@@ -64,13 +108,13 @@ jobs:
       - name: Build Windows Setup & Portable EXE
         run: npm run dist:win
 
-      - name: Upload Windows EXE to Release v1.4.2
+      - name: Upload Windows EXE to Release v1.5.0
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload v1.4.2 `
-            release/YiDai-Browser-1.4.2-x64-Setup.exe `
-            release/YiDai-Browser-1.4.2-x64-Portable.exe `
+          gh release upload v1.5.0 `
+            release/YiDai-Browser-1.5.0-x64-Setup.exe `
+            release/YiDai-Browser-1.5.0-x64-Portable.exe `
             -R "${{ github.repository }}" --clobber
 
   build-linux:
@@ -97,11 +141,11 @@ jobs:
           npm run dist:linux
           ls -lh release/*.AppImage release/*.deb
 
-      - name: Upload Linux packages to Release v1.4.2
+      - name: Upload Linux packages to Release v1.5.0
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload v1.4.2 \
+          gh release upload v1.5.0 \
             release/*.AppImage \
             release/*.deb \
             -R "${{ github.repository }}" --clobber
@@ -134,11 +178,11 @@ jobs:
           npx electron-builder --mac --x64
           ls -lh release/*.dmg
 
-      - name: Upload macOS DMGs to Release v1.4.2
+      - name: Upload macOS DMGs to Release v1.5.0
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload v1.4.2 \
+          gh release upload v1.5.0 \
             release/*.dmg \
             -R "${{ github.repository }}" --clobber
 
@@ -172,14 +216,14 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
-      - name: Package & Upload Unsigned IPA to Release v1.4.2
+      - name: Package & Upload Unsigned IPA to Release v1.5.0
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/YiDaiBrowser.app Payload/
           zip -qry YiDaiBrowser-iOS-Unsigned.ipa Payload
-          gh release upload v1.4.2 YiDaiBrowser-iOS-Unsigned.ipa \
+          gh release upload v1.5.0 YiDaiBrowser-iOS-Unsigned.ipa \
             -R "${{ github.repository }}" --clobber
 
   build-android:
@@ -201,12 +245,12 @@ jobs:
         with:
           gradle-version: 8.8
 
-      - name: Build & Upload Android APK to Release v1.4.2
+      - name: Build & Upload Android APK to Release v1.5.0
         working-directory: android
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gradle assembleRelease --no-daemon --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk YiDai-Browser-1.4.2-Android.apk
-          gh release upload v1.4.2 YiDai-Browser-1.4.2-Android.apk \
+          cp app/build/outputs/apk/release/app-release.apk YiDai-Browser-1.5.0-Android.apk
+          gh release upload v1.5.0 YiDai-Browser-1.5.0-Android.apk \
             -R "${{ github.repository }}" --clobber

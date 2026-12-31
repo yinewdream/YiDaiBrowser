@@ -20,6 +20,11 @@ import { DiscordRpcManager } from './discordRpc';
 import { ChromeExtensionManager } from './extensions';
 import { SystemMediaController } from './mediaControl';
 import { OAuthManager } from './oauth';
+import {
+  requestSetAsDefaultBrowser,
+  setOpenAtLoginEnabled,
+} from './systemIntegration';
+import { resolveLanguageForTimezone } from './timezoneLocale';
 import { AppUpdater } from './updater';
 import { BrowserWindowManager } from './windowManager';
 import {
@@ -36,6 +41,14 @@ import {
 dotenv.config({ path: path.join(process.cwd(), '.env') });
 
 app.setName('YiDai Browser');
+
+// Auto-detect webpage/Chromium language from the user's current timezone
+try {
+  const tzLang = resolveLanguageForTimezone();
+  app.commandLine.appendSwitch('lang', tzLang.primaryLocale);
+} catch {
+  // ignore
+}
 
 // Prevent Chromium's native C++ WebAuthn Conditional UI from triggering Windows Hello "使用金鑰登入" popups on password inputs!
 app.commandLine.appendSwitch(
@@ -696,6 +709,27 @@ function registerIpcHandlers(): void {
   ipcMain.handle('media:control', (_event, action: 'toggle' | 'next' | 'prev') => {
     return mediaController.control(action);
   });
+
+  // ===== System Integration (Auto-Start, Default Browser, 10th-Launch Prompt, Timezone Language) =====
+  ipcMain.handle('system:get-status', () => {
+    return windowManager.getSystemIntegrationInfo();
+  });
+  ipcMain.handle('system:set-open-at-login', (_event, enabled: boolean) => {
+    const res = setOpenAtLoginEnabled(enabled);
+    const acc = store.getActiveAccount();
+    store.updateSettings(acc.id, { openAtLogin: res.enabled });
+    windowManager.broadcastAllWindows();
+    return res;
+  });
+  ipcMain.handle('system:set-default-browser', async () => {
+    const res = await requestSetAsDefaultBrowser();
+    windowManager.broadcastAllWindows();
+    return res;
+  });
+  ipcMain.handle('system:dismiss-tenth-prompt', (_event, neverAskAgain = true) => {
+    store.dismissTenthLaunchPrompt(neverAskAgain);
+    windowManager.broadcastAllWindows();
+  });
 }
 
 app.whenReady().then(() => {
@@ -709,6 +743,8 @@ app.whenReady().then(() => {
   }
 
   store = new DataStore();
+  // Increment global launch counter once per app startup (triggers auto-start / default browser prompt from 10th launch)
+  store.recordAppLaunch();
   oauthManager = new OAuthManager(store);
   discordRpc = new DiscordRpcManager();
   appUpdater = new AppUpdater(() => {

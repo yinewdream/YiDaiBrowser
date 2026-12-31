@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   ArrowDownToLine,
   CheckCircle2,
@@ -34,15 +34,10 @@ function formatBytes(bytes?: number): string {
 
 export const UpdateModal: React.FC<UpdateModalProps> = ({
   status,
-  settings,
   isLight,
-  onUpdateSettings,
   onClose,
   onToast,
 }) => {
-  const [tokenInput, setTokenInput] = useState(settings.githubUpdateToken || '');
-  const [showTokenBox, setShowTokenBox] = useState(Boolean(status.requiresAuth));
-
   const modalBg = isLight
     ? 'bg-white text-slate-900 border-slate-200'
     : 'bg-[#0e1526] text-slate-100 border-slate-700/70';
@@ -50,6 +45,15 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   const cardBg = isLight
     ? 'bg-slate-50 border-slate-200'
     : 'bg-white/[0.04] border-white/10';
+
+  const apiSourceLabel =
+    status.apiSource === 'cdn-manifest'
+      ? '官方 CDN 更新清單（零限流）'
+      : status.apiSource === 'github-api'
+        ? 'GitHub Releases 官方 API'
+        : status.apiSource === 'github-web'
+          ? '官方發佈直連通道'
+          : '三層自動備援通道待命';
 
   const handleInstall = async () => {
     const res = await window.yidai.updater.installAndRestart();
@@ -91,7 +95,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
           {status.phase === 'checking' && (
             <div className={`p-6 rounded-2xl border flex items-center justify-center gap-3 ${cardBg}`}>
               <RefreshCw className="w-5 h-5 animate-spin text-sky-400" />
-              <span className="text-sm font-semibold">正在檢查 GitHub 最新正式版本...</span>
+              <span className="text-sm font-semibold">正在透過內建更新 API 檢查最新正式版本...</span>
             </div>
           )}
 
@@ -153,43 +157,18 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
             </div>
           )}
 
-          {/* Optional Private Repo Token Configuration */}
-          <div className={`p-3.5 rounded-2xl border space-y-2 ${cardBg}`}>
-            <button
-              type="button"
-              onClick={() => setShowTokenBox((v) => !v)}
-              className="flex items-center justify-between w-full font-semibold opacity-80 hover:opacity-100"
-            >
-              <span className="inline-flex items-center gap-1.5">
-                <KeyRound className="w-3.5 h-3.5 text-sky-400" />
-                私人 GitHub 倉庫更新 Token（選填）
-              </span>
-              <span className="text-[11px] opacity-60">{showTokenBox ? '收合' : '展開設定'}</span>
-            </button>
-
-            {showTokenBox && (
-              <div className="flex items-center gap-2 pt-1">
-                <input
-                  type="password"
-                  value={tokenInput}
-                  onChange={(e) => setTokenInput(e.target.value)}
-                  placeholder="ghp_...（公開倉庫無須填寫；私人倉庫填入唯讀 Token）"
-                  className={`flex-1 h-8 px-2.5 rounded-xl border outline-none ${
-                    isLight ? 'bg-white border-slate-300' : 'bg-white/5 border-white/10'
-                  }`}
-                />
-                <button
-                  onClick={async () => {
-                    await onUpdateSettings({ githubUpdateToken: tokenInput.trim() });
-                    onToast('success', '已儲存更新 Token，正在重新檢查更新...');
-                    await window.yidai.updater.check(false);
-                  }}
-                  className="px-3 h-8 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-semibold shrink-0"
-                >
-                  儲存並重查
-                </button>
+          {/* Built-in Zero-Config Official Update API Indicator */}
+          <div className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${cardBg}`}>
+            <div className="flex items-center gap-2 min-w-0">
+              <KeyRound className="w-4 h-4 text-emerald-400 shrink-0" />
+              <div className="min-w-0">
+                <div className="font-semibold">內建官方更新 API（免金鑰直接更新）</div>
+                <div className="text-[11px] opacity-65 truncate">{apiSourceLabel}</div>
               </div>
-            )}
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-400/30 text-[10px] font-bold shrink-0">
+              已內建
+            </span>
           </div>
 
           {/* Primary Actions */}

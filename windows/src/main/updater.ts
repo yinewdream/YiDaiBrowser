@@ -7,12 +7,18 @@ import { UpdateStatus } from '../shared/types';
 const GITHUB_OWNER = 'yinewdream';
 const GITHUB_REPO = 'YiDaiBrowser';
 const RELEASES_PAGE_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`;
+/** Built-in zero-rate-limit CDN manifest published with every official release */
+const BUILTIN_UPDATE_MANIFEST_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest/download/latest.json`;
+/** Built-in GitHub Releases REST API fallback */
+const BUILTIN_GITHUB_API_URL = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
+/** Built-in zero-rate-limit web redirect fallback */
+const BUILTIN_LATEST_WEB_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
 
 interface GitHubAsset {
-  id: number;
+  id?: number;
   name: string;
   size: number;
-  url: string; // API asset URL (supports private repo downloads with Accept: application/octet-stream)
+  url?: string;
   browser_download_url: string;
 }
 
@@ -21,9 +27,22 @@ interface GitHubRelease {
   name: string;
   body: string;
   html_url: string;
-  prerelease: boolean;
-  draft: boolean;
+  prerelease?: boolean;
+  draft?: boolean;
   assets: GitHubAsset[];
+}
+
+interface ManifestRelease {
+  version: string;
+  tag?: string;
+  title?: string;
+  notes?: string;
+  releaseUrl?: string;
+  assets?: Array<{
+    name: string;
+    size?: number;
+    url: string;
+  }>;
 }
 
 export function compareSemver(a: string, b: string): number {
@@ -47,9 +66,10 @@ export function compareSemver(a: string, b: string): number {
 }
 
 /**
- * In-app updater powered by GitHub Releases.
- * Supports both public releases (zero config) and private releases (optional Read-Only PAT),
- * real-time progress streaming, cancellation, and one-click Windows installer relaunch.
+ * In-app updater with built-in 3-tier official Update API (zero tokens, zero config):
+ * 1. Direct GitHub Release CDN `latest.json` (zero API rate limit!)
+ * 2. Official GitHub Releases REST API (`api.github.com/repos/yinewdream/YiDaiBrowser/releases/latest`)
+ * 3. Direct GitHub Release web redirect fallback (survives shared-IP API rate limits)
  */
 export class AppUpdater {
   private status: UpdateStatus;
@@ -60,7 +80,7 @@ export class AppUpdater {
   constructor(private readonly getToken: () => string) {
     this.status = {
       phase: 'idle',
-      currentVersion: app.getVersion() || '1.2.0',
+      currentVersion: app.getVersion() || '1.5.0',
       releaseUrl: RELEASES_PAGE_URL,
     };
   }
@@ -92,6 +112,119 @@ export class AppUpdater {
     return headers;
   }
 
+  private buildDeterministicAssets(tag: string): GitHubAsset[] {
+    const ver = tag.replace(/^v/i, '');
+    const base = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/download/${encodeURIComponent(tag)}`;
+    const names = [
+      `YiDai-Browser-${ver}-x64-Setup.exe`,
+      `YiDai-Browser-${ver}-x64-Portable.exe`,
+      `YiDai-Browser-${ver}-mac-arm64.dmg`,
+      `YiDai-Browser-${ver}-mac-x64.dmg`,
+      `YiDai-Browser-${ver}-linux-x86_64.AppImage`,
+      `YiDai-Browser-${ver}-linux-amd64.deb`,
+    ];
+    return names.map((name) => ({
+      name,
+      size: 0,
+      browser_download_url: `${base}/${encodeURIComponent(name)}`,
+    }));
+  }
+
+  private async fetchLatestRelease(): Promise<{
+    release: GitHubRelease;
+    source: 'cdn-manifest' | 'github-api' | 'github-web';
+  }> {
+    // Tier 1: Built-in zero-rate-limit CDN latest.json manifest
+    try {
+      const cdnRes = await fetch(BUILTIN_UPDATE_MANIFEST_URL, {
+        headers: {
+          'User-Agent': `YiDaiBrowser/${this.status.currentVersion}`,
+          Accept: 'application/json',
+        },
+        redirect: 'follow',
+      });
+      if (cdnRes.ok) {
+        const manifest = (await cdnRes.json()) as ManifestRelease;
+        if (manifest && manifest.version) {
+          const tag = manifest.tag || `v${manifest.version.replace(/^v/i, '')}`;
+          const assets: GitHubAsset[] =
+            manifest.assets && manifest.assets.length > 0
+              ? manifest.assets.map((a) => ({
+                  name: a.name,
+                  size: a.size || 0,
+                  browser_download_url: a.url,
+                }))
+              : this.buildDeterministicAssets(tag);
+          return {
+            source: 'cdn-manifest',
+            release: {
+              tag_name: tag,
+              name: manifest.title || `YiDai Browser ${tag}`,
+              body: manifest.notes || '包含功能更新與效能改進。',
+              html_url: manifest.releaseUrl || `${RELEASES_PAGE_URL}/tag/${tag}`,
+              assets,
+            },
+          };
+        }
+      }
+    } catch {
+      // Fall through to Tier 2
+    }
+
+    // Tier 2: Built-in GitHub Releases REST API
+    try {
+      const apiRes = await fetch(BUILTIN_GITHUB_API_URL, { headers: this.buildHeaders() });
+      if (apiRes.ok) {
+        const rel = (await apiRes.json()) as GitHubRelease;
+        if (rel && rel.tag_name) {
+          return { source: 'github-api', release: rel };
+        }
+      }
+    } catch {
+      // Fall through to Tier 3
+    }
+
+    // Tier 3: Zero-rate-limit GitHub Releases web redirect fallback
+    const webRes = await fetch(BUILTIN_LATEST_WEB_URL, {
+      headers: {
+        'User-Agent': `YiDaiBrowser/${this.status.currentVersion}`,
+        Accept: 'application/json',
+      },
+      redirect: 'follow',
+    });
+
+    if (webRes.ok) {
+      let tag = '';
+      try {
+        const ct = webRes.headers.get('content-type') || '';
+        if (ct.includes('json')) {
+          const data = (await webRes.json()) as { tag_name?: string };
+          if (data.tag_name) tag = data.tag_name;
+        }
+      } catch {
+        // parse tag from final redirected URL instead
+      }
+      if (!tag) {
+        const match = webRes.url.match(/\/releases\/tag\/([^/?#]+)/i);
+        if (match) tag = decodeURIComponent(match[1]);
+      }
+      if (tag) {
+        return {
+          source: 'github-web',
+          release: {
+            tag_name: tag,
+            name: `YiDai Browser ${tag}`,
+            body: '已偵測到最新官方正式版本，可直接於應用內下載安裝。',
+            html_url: `${RELEASES_PAGE_URL}/tag/${tag}`,
+            assets: this.buildDeterministicAssets(tag),
+          },
+        };
+      }
+    }
+
+    throw new Error('無法連線至官方更新伺服器，請檢查網路狀態或稍後再試。');
+  }
+
   async checkForUpdates(silent = false): Promise<UpdateStatus> {
     if (this.status.phase === 'downloading') return this.getStatus();
 
@@ -103,27 +236,7 @@ export class AppUpdater {
     });
 
     try {
-      const apiUrl = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
-      const res = await fetch(apiUrl, { headers: this.buildHeaders() });
-
-      if (res.status === 404 || res.status === 401 || res.status === 403) {
-        const hasToken = Boolean(this.getToken().trim());
-        const msg = hasToken
-          ? `無法讀取 GitHub Release（HTTP ${res.status}），請確認 Token 權限包含 Contents: Read。`
-          : '目前的 GitHub 倉庫為私人狀態，請在下方貼上唯讀 GitHub Token，或直接點選前往 GitHub 頁面查看更新。';
-        return this.emit({
-          phase: silent ? 'idle' : 'error',
-          error: silent ? undefined : msg,
-          requiresAuth: true,
-          releaseUrl: RELEASES_PAGE_URL,
-        });
-      }
-
-      if (!res.ok) {
-        throw new Error(`檢查更新失敗（HTTP ${res.status}）`);
-      }
-
-      const rel = (await res.json()) as GitHubRelease;
+      const { release: rel, source } = await this.fetchLatestRelease();
       const latestVersion = rel.tag_name.replace(/^v/i, '');
       const isNewer = compareSemver(latestVersion, this.status.currentVersion) > 0;
 
@@ -134,6 +247,7 @@ export class AppUpdater {
           releaseTitle: rel.name || rel.tag_name,
           releaseNotes: rel.body || '',
           releaseUrl: rel.html_url || RELEASES_PAGE_URL,
+          apiSource: source,
           error: undefined,
         });
       }
@@ -155,6 +269,7 @@ export class AppUpdater {
         downloadedBytes: 0,
         totalBytes: preferredAsset?.size || 0,
         percent: 0,
+        apiSource: source,
         error: undefined,
       });
     } catch (err) {
@@ -245,7 +360,9 @@ export class AppUpdater {
 
     try {
       const headers = this.buildHeaders(
-        token && this.latestAssetApiUrl ? { Accept: 'application/octet-stream' } : {}
+        token && this.latestAssetApiUrl
+          ? { Accept: 'application/octet-stream' }
+          : { Accept: '*/*' }
       );
       const res = await fetch(targetUrl, {
         headers,

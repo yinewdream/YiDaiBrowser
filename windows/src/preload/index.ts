@@ -104,6 +104,13 @@ const yidaiApi: YidaiAPI = {
   settings: {
     update: (partial: Partial<BrowserSettings>) => ipcRenderer.invoke('settings:update', partial),
   },
+  system: {
+    getStatus: () => ipcRenderer.invoke('system:get-status'),
+    setOpenAtLogin: (enabled: boolean) => ipcRenderer.invoke('system:set-open-at-login', enabled),
+    setDefaultBrowser: () => ipcRenderer.invoke('system:set-default-browser'),
+    dismissTenthLaunchPrompt: (neverAskAgain = true) =>
+      ipcRenderer.invoke('system:dismiss-tenth-prompt', neverAskAgain),
+  },
   updater: {
     getStatus: () => ipcRenderer.invoke('updater:get-status'),
     check: (silent = false) => ipcRenderer.invoke('updater:check', silent),

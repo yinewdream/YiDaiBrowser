@@ -187,6 +187,19 @@ export interface BrowserSettings {
   savePasswordsEnabled?: boolean;
   autoFillPasswords?: boolean;
   passkeyBlockMode?: PasskeyBlockMode;
+  openAtLogin?: boolean;
+  autoTimezoneLanguage?: boolean;
+  showNewYearCountdown?: boolean;
+}
+
+export interface SystemIntegrationInfo {
+  openAtLogin: boolean;
+  isDefaultBrowser: boolean;
+  launchCount: number;
+  shouldShowTenthLaunchPrompt: boolean;
+  detectedTimeZone: string;
+  detectedLanguageLabel: string;
+  detectedAcceptLanguage: string;
 }
 
 export type UpdatePhase =
@@ -216,6 +229,7 @@ export interface UpdateStatus {
   error?: string;
   requiresAuth?: boolean;
   checkedAt?: number;
+  apiSource?: 'cdn-manifest' | 'github-api' | 'github-web';
 }
 
 export interface TabInfo {
@@ -308,6 +322,7 @@ export interface WindowSnapshot {
   savedPasswordsCount: number;
   currentSitePasswords: SavedPasswordPublic[];
   extensions: ChromeExtensionInfo[];
+  system: SystemIntegrationInfo;
 }
 
 export interface ToastMessage {
@@ -329,6 +344,7 @@ export type ModalKind =
   | 'discord-rpc'
   | 'update'
   | 'onboarding'
+  | 'tenth-launch'
   | 'passwords'
   | 'extensions';
 
@@ -442,6 +458,17 @@ export interface YidaiAPI {
   };
   settings: {
     update: (partial: Partial<BrowserSettings>) => Promise<BrowserSettings>;
+  };
+  system: {
+    getStatus: () => Promise<SystemIntegrationInfo>;
+    setOpenAtLogin: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean; error?: string }>;
+    setDefaultBrowser: () => Promise<{
+      ok: boolean;
+      isDefault: boolean;
+      openedSystemSettings?: boolean;
+      message?: string;
+    }>;
+    dismissTenthLaunchPrompt: (neverAskAgain?: boolean) => Promise<void>;
   };
   updater: {
     getStatus: () => Promise<UpdateStatus>;

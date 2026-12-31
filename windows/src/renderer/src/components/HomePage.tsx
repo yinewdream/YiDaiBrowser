@@ -36,6 +36,7 @@ import {
   WindowSnapshot,
 } from '@shared/types';
 import { AudioVisualizerBg, VisualizerAudioSource } from './AudioVisualizerBg';
+import { NewYearCountdown } from './NewYearCountdown';
 import { WorkspaceIcon } from './WorkspaceIcons';
 
 interface HomePageProps {
@@ -805,6 +806,15 @@ export const HomePage: React.FC<HomePageProps> = ({
               </>
             )}
           </div>
+
+          {/* New Year Countdown & 60fps Fireworks */}
+          {snapshot.settings.showNewYearCountdown !== false && (
+            <NewYearCountdown
+              isLight={effectiveLight}
+              isNinja={snapshot.isNinja}
+              timeZoneLabel={snapshot.system?.detectedTimeZone}
+            />
+          )}
 
           {/* Ninja Briefing OR Auto-Ranked Frequent Sites */}
           {snapshot.isNinja ? (

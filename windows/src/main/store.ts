@@ -85,6 +85,12 @@ export const GUEST_ACCOUNT_ID = 'guest';
 /** Public Discord Application ID (safe to ship in client; zero client secret required) */
 export const DEFAULT_DISCORD_CLIENT_ID = '1587454982855335968';
 
+interface AppMetaFile {
+  launchCount: number;
+  tenthLaunchPromptDismissed: boolean;
+  lastPromptedLaunchCount: number;
+}
+
 const DEFAULT_SETTINGS: BrowserSettings = {
   theme: 'dark',
   searchEngine: 'google',
@@ -99,6 +105,9 @@ const DEFAULT_SETTINGS: BrowserSettings = {
   savePasswordsEnabled: true,
   autoFillPasswords: true,
   passkeyBlockMode: 'conditional',
+  openAtLogin: false,
+  autoTimezoneLanguage: true,
+  showNewYearCountdown: true,
 };
 
 function createDefaultWorkspaces(): WorkspaceProfile[] {
@@ -301,9 +310,11 @@ export class DataStore {
   private readonly mediaDir: string;
   private readonly accountsPath: string;
   private readonly oauthPath: string;
+  private readonly metaPath: string;
   private accountsState: AccountsFile;
   private profileCache = new Map<string, ProfileData>();
   private oauthState: StoredOAuthFile;
+  private metaState: AppMetaFile;
 
   constructor(customBaseDir?: string) {
     this.baseDir = customBaseDir || path.join(app.getPath('userData'), 'yidai-data');
@@ -311,11 +322,43 @@ export class DataStore {
     this.mediaDir = path.join(this.baseDir, 'media');
     this.accountsPath = path.join(this.baseDir, 'accounts.json');
     this.oauthPath = path.join(this.baseDir, 'oauth.json');
+    this.metaPath = path.join(this.baseDir, 'app-meta.json');
 
     fs.mkdirSync(this.profilesDir, { recursive: true });
     fs.mkdirSync(this.mediaDir, { recursive: true });
     this.accountsState = this.loadAccounts();
     this.oauthState = this.loadOAuth();
+    this.metaState = this.readJsonSafe<AppMetaFile>(this.metaPath, {
+      launchCount: 0,
+      tenthLaunchPromptDismissed: false,
+      lastPromptedLaunchCount: 0,
+    });
+  }
+
+  recordAppLaunch(): number {
+    this.metaState.launchCount = (this.metaState.launchCount || 0) + 1;
+    this.writeJsonSafe(this.metaPath, this.metaState);
+    return this.metaState.launchCount;
+  }
+
+  getAppMeta(): AppMetaFile {
+    return { ...this.metaState };
+  }
+
+  dismissTenthLaunchPrompt(neverAskAgain = true): void {
+    this.metaState.lastPromptedLaunchCount = this.metaState.launchCount;
+    if (neverAskAgain) {
+      this.metaState.tenthLaunchPromptDismissed = true;
+    }
+    this.writeJsonSafe(this.metaPath, this.metaState);
+  }
+
+  shouldShowTenthLaunchPrompt(openAtLogin: boolean, isDefaultBrowser: boolean): boolean {
+    if (this.metaState.tenthLaunchPromptDismissed) return false;
+    if (this.metaState.launchCount < 10) return false;
+    if (this.metaState.lastPromptedLaunchCount >= this.metaState.launchCount) return false;
+    // Only prompt if at least one of auto-start or default browser is still disabled
+    return !openAtLogin || !isDefaultBrowser;
   }
 
   getMediaDir(): string {

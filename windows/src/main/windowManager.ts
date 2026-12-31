@@ -22,6 +22,12 @@ import { AdBlocker } from './adblock';
 import { DiscordRpcManager } from './discordRpc';
 import { ChromeExtensionManager } from './extensions';
 import { DataStore } from './store';
+import {
+  getOpenAtLoginStatus,
+  isDefaultBrowserStatus,
+  setOpenAtLoginEnabled,
+} from './systemIntegration';
+import { resolveLanguageForTimezone } from './timezoneLocale';
 import { AppUpdater } from './updater';
 import {
   DownloadItemInfo,
@@ -29,6 +35,7 @@ import {
   ImageSearchEngine,
   LayoutStatePayload,
   SearchEngine,
+  SystemIntegrationInfo,
   TabInfo,
   UIEventPayload,
   WindowSnapshot,
@@ -316,6 +323,30 @@ export class BrowserWindowManager {
   private attachDownloadHandler(targetSession: Session, isNinja: boolean): void {
     if (this.hookedSessions.has(targetSession)) return;
     this.hookedSessions.add(targetSession);
+
+    // Automatically set webpage Accept-Language header from the user's current timezone
+    targetSession.webRequest.onBeforeSendHeaders((details, callback) => {
+      try {
+        const accountId = this.store.getActiveAccount().id;
+        const settings = this.store.getSettings(accountId);
+        if (settings.autoTimezoneLanguage !== false) {
+          const tzLang = resolveLanguageForTimezone();
+          const headers = { ...details.requestHeaders };
+          // Remove any existing case-variant Accept-Language header before setting
+          for (const key of Object.keys(headers)) {
+            if (key.toLowerCase() === 'accept-language') {
+              delete headers[key];
+            }
+          }
+          headers['Accept-Language'] = tzLang.acceptLanguage;
+          callback({ requestHeaders: headers });
+          return;
+        }
+      } catch {
+        // ignore header error
+      }
+      callback({ requestHeaders: details.requestHeaders });
+    });
 
     targetSession.on('will-download', (_event, item, webContents) => {
       const id = crypto.randomUUID();
@@ -633,6 +664,25 @@ export class BrowserWindowManager {
     return this.windows.get(bw.id);
   }
 
+  getSystemIntegrationInfo(): SystemIntegrationInfo {
+    const openAtLogin = getOpenAtLoginStatus();
+    const isDefaultBrowser = isDefaultBrowserStatus();
+    const meta = this.store.getAppMeta();
+    const tzLang = resolveLanguageForTimezone();
+    return {
+      openAtLogin,
+      isDefaultBrowser,
+      launchCount: meta.launchCount || 1,
+      shouldShowTenthLaunchPrompt: this.store.shouldShowTenthLaunchPrompt(
+        openAtLogin,
+        isDefaultBrowser
+      ),
+      detectedTimeZone: tzLang.timeZone,
+      detectedLanguageLabel: tzLang.displayName,
+      detectedAcceptLanguage: tzLang.acceptLanguage,
+    };
+  }
+
   getSnapshot(mw: ManagedWindow): WindowSnapshot {
     const activeAccount = this.store.getActiveAccount();
     const settings = this.store.getSettings(activeAccount.id);
@@ -670,10 +720,11 @@ export class BrowserWindowManager {
         : { connected: false, active: false },
       updateStatus: this.appUpdater
         ? this.appUpdater.getStatus()
-        : { phase: 'idle', currentVersion: app.getVersion() || '1.4.0' },
+        : { phase: 'idle', currentVersion: app.getVersion() || '1.5.0' },
       savedPasswordsCount: mw.isNinja ? 0 : this.store.getSavedPasswordsCount(activeAccount.id),
       currentSitePasswords,
       extensions: this.extensionManager ? this.extensionManager.listExtensions() : [],
+      system: this.getSystemIntegrationInfo(),
     };
   }
 
@@ -1233,6 +1284,10 @@ export class BrowserWindowManager {
 
   applySettingsUpdate(partial: Partial<import('../shared/types').BrowserSettings>) {
     const accountId = this.store.getActiveAccount().id;
+    if (typeof partial.openAtLogin === 'boolean') {
+      const res = setOpenAtLoginEnabled(partial.openAtLogin);
+      partial = { ...partial, openAtLogin: res.enabled };
+    }
     const updated = this.store.updateSettings(accountId, partial);
 
     this.adBlocker.setEnabled(updated.adBlockEnabled);

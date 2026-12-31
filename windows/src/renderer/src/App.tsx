@@ -24,6 +24,7 @@ import { OnboardingModal } from './components/OnboardingModal';
 import { UpdateModal } from './components/UpdateModal';
 import { PasswordsModal } from './components/PasswordsModal';
 import { ExtensionsModal } from './components/ExtensionsModal';
+import { TenthLaunchPromptModal } from './components/TenthLaunchPromptModal';
 
 export default function App() {
   const [snapshot, setSnapshot] = useState<WindowSnapshot | null>(null);
@@ -37,6 +38,7 @@ export default function App() {
 
   const urlInputRef = useRef<HTMLInputElement>(null);
   const onboardingCheckedRef = useRef(false);
+  const tenthLaunchCheckedRef = useRef(false);
   const notifiedUpdateVerRef = useRef<string>('');
 
   const pushToast = useCallback(
@@ -60,6 +62,13 @@ export default function App() {
       ) {
         onboardingCheckedRef.current = true;
         setActiveModal('onboarding');
+      } else if (
+        !tenthLaunchCheckedRef.current &&
+        !initial.isNinja &&
+        initial.system?.shouldShowTenthLaunchPrompt
+      ) {
+        tenthLaunchCheckedRef.current = true;
+        setActiveModal('tenth-launch');
       }
     });
     const unsubState = window.yidai.onStateChange((next) => {
@@ -475,6 +484,7 @@ export default function App() {
         <SettingsAboutModal
           initialTab={activeModal === 'about' ? 'about' : 'general'}
           settings={snapshot.settings}
+          system={snapshot.system}
           updateStatus={snapshot.updateStatus}
           isLight={isLight}
           onUpdateSettings={handleUpdateSettings}
@@ -482,7 +492,17 @@ export default function App() {
           onReplayOnboarding={() => setActiveModal('onboarding')}
           onOpenPasswords={() => setActiveModal('passwords')}
           onOpenExtensions={() => setActiveModal('extensions')}
+          onToast={(type, title, desc) => pushToast(type, title, desc)}
           onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal === 'tenth-launch' && (
+        <TenthLaunchPromptModal
+          system={snapshot.system}
+          isLight={isLight}
+          onClose={() => setActiveModal(null)}
+          onToast={(type, title, desc) => pushToast(type, title, desc)}
         />
       )}
 
