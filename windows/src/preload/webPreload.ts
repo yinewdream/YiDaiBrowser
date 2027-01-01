@@ -2,6 +2,7 @@ import { ipcRenderer, webFrame } from 'electron';
 
 interface PagePolicy {
   isNinja: boolean;
+  adBlockEnabled: boolean;
   passkeyBlockMode: 'conditional' | 'all' | 'off';
   savePasswordsEnabled: boolean;
   autoFillPasswords: boolean;
@@ -13,9 +14,10 @@ interface SiteCredential {
   password: string;
 }
 
-// Fetch page security/autofill policy synchronously at document_start so WebAuthn shield runs BEFORE any page JS!
+// Fetch page security/autofill policy synchronously at document_start so WebAuthn shield & cosmetic adblock run BEFORE any page JS!
 let policy: PagePolicy = {
   isNinja: false,
+  adBlockEnabled: true,
   passkeyBlockMode: 'conditional',
   savePasswordsEnabled: true,
   autoFillPasswords: true,
@@ -28,6 +30,44 @@ try {
   }
 } catch {
   // use safe defaults
+}
+
+// ===== 0. Cosmetic Ad Element Hiding (Collapses blank ad slots & static banner containers) =====
+if (policy.adBlockEnabled !== false) {
+  const cosmeticCss = `
+    .textads,
+    .adsbox,
+    .ad-banner,
+    .ad-banner-wrap,
+    .ad-slot,
+    .ad-container,
+    .ad-placeholder,
+    .sponsored-ad,
+    .google-auto-placed,
+    ins.adsbygoogle,
+    [id^="google_ads_iframe"],
+    [id^="div-gpt-ad"],
+    [data-ad-slot],
+    [data-google-query-id],
+    .taboola-container,
+    #taboola-below-article-thumbnails,
+    .OUTBRAIN,
+    .dable-widget,
+    .onead-container {
+      display: none !important;
+      visibility: hidden !important;
+      height: 0 !important;
+      min-height: 0 !important;
+      max-height: 0 !important;
+      overflow: hidden !important;
+      pointer-events: none !important;
+    }
+  `;
+  try {
+    webFrame.insertCSS(cosmeticCss);
+  } catch {
+    // ignore
+  }
 }
 
 // ===== 1. Passkey / Windows Hello Auto-Popup Shield (Main World, runs before website scripts) =====

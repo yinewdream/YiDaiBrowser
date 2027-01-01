@@ -531,6 +531,7 @@ function registerIpcHandlers(): void {
     const settings = store.getSettings(store.getActiveAccount().id);
     event.returnValue = {
       isNinja,
+      adBlockEnabled: settings.adBlockEnabled !== false,
       passkeyBlockMode: settings.passkeyBlockMode || 'conditional',
       savePasswordsEnabled: !isNinja && settings.savePasswordsEnabled !== false,
       autoFillPasswords: !isNinja && settings.autoFillPasswords !== false,

@@ -225,7 +225,11 @@ export class BrowserWindowManager {
   ) {
     const account = this.store.getActiveAccount();
     const settings = this.store.getSettings(account.id);
-    this.adBlocker = new AdBlocker(settings.adBlockEnabled, settings.customAdBlockDomains);
+    this.adBlocker = new AdBlocker(
+      settings.adBlockEnabled,
+      settings.customAdBlockDomains,
+      this.store.getBaseDir()
+    );
     if (this.discordRpc) {
       this.discordRpc.setStatusListener(() => {
         this.broadcastAllWindows();

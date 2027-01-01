@@ -123,9 +123,19 @@ class WebViewPool(
                 }
             }
 
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                if (store.settings.adBlockEnabled) {
+                    view?.evaluateJavascript(AdBlocker.COSMETIC_HIDING_JS, null)
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (!url.isNullOrBlank()) {
                     lastLoadedUrl[tab.id] = url
+                }
+                if (store.settings.adBlockEnabled) {
+                    view?.evaluateJavascript(AdBlocker.COSMETIC_HIDING_JS, null)
                 }
                 store.updateTabNavigation(
                     tabId = tab.id,
